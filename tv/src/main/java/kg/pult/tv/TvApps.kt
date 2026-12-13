@@ -108,7 +108,7 @@ object ExternalPlayer {
     /** Returns false if the chosen player is not installed (caller falls back to PultTV's player). */
     fun open(c: Context, player: String, url: String, title: String?, headersJson: String?, mime: String?): Boolean {
         val type = when {
-            !mime.isNullOrBlank() -> mime
+            !mime.isNullOrBlank() && (mime.startsWith("video/") || mime.startsWith("audio/") || mime.contains("mpegurl", true) || mime.contains("dash", true)) -> mime
             url.contains(".m3u8", true) -> "application/x-mpegURL"
             else -> "video/*"
         }

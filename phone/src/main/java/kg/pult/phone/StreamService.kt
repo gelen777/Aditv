@@ -93,7 +93,9 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         val conn = java.net.URL(target).openConnection() as java.net.HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
+        // Torrent streams can take a long time to find peers before the first byte.
+        val local = java.net.URL(target).host.let { it == "127.0.0.1" || it == "localhost" }
+        conn.readTimeout = if (local) 300_000 else 30_000
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         s.headers["range"]?.let { conn.setRequestProperty("Range", it) }
         val code = conn.responseCode

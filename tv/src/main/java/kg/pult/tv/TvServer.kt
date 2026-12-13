@@ -386,7 +386,11 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
         Adb.ensure(ctx)
         Adb.fixAccessibility(ctx)
         val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
-        return if (svc.key(k)) ok() else ok(JSONObject().put("ok", false))
+        return if (svc.key(k)) ok()
+        else error(
+            Response.Status.CONFLICT,
+            "Кнопка не сработала: на экране ТВ нечего выбрать. Включите «Полный пульт (ADB)» — он нажимает настоящие кнопки во всех приложениях"
+        )
     }
 
     private fun needAccessibility() = error(

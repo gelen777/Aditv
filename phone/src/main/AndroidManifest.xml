@@ -72,6 +72,37 @@
                 <data android:pathPattern=".*\\.m3u8" />
                 <data android:pathPattern=".*\\.webm" />
                 <data android:pathPattern=".*\\.avi" />
+                <data android:pathPattern=".*\\.mov" />
+                <data android:pathPattern=".*\\.m4v" />
+                <data android:pathPattern=".*\\.ts" />
+                <data android:pathPattern=".*\\.mpd" />
+            </intent-filter>
+            <!-- Torrent players (TorrServe, Lampa, LibreTorrent…): a local stream without type or extension -->
+            <intent-filter android:label="На ТВ (PultTV)">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" />
+                <data android:host="127.0.0.1" />
+                <data android:host="localhost" />
+            </intent-filter>
+            <!-- Any app that hands over a video file / stream with an unusual or missing type -->
+            <intent-filter android:label="На ТВ (PultTV)">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-matroska" />
+                <data android:mimeType="application/mp4" />
+                <data android:mimeType="application/x-troff-msvideo" />
+            </intent-filter>
+            <intent-filter android:label="На ТВ (PultTV)">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
             </intent-filter>
             <!-- "Share" a video or file from the gallery / file manager straight to the TV -->
             <intent-filter>

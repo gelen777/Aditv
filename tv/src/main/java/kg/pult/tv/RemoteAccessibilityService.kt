@@ -35,11 +35,6 @@ class RemoteAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // We never need events: switch them off entirely so Android sends us nothing.
-        try {
-            serviceInfo = serviceInfo?.apply { eventTypes = 0 }
-        } catch (_: Exception) {
-        }
         TvServer.ensureStarted(this)
     }
 
@@ -192,7 +187,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         "down" -> move(View.FOCUS_DOWN)
         "left" -> move(View.FOCUS_LEFT)
         "right" -> move(View.FOCUS_RIGHT)
-        "ok" -> click()
+        "ok" -> click() || (cx >= 0 && mouseClick(false))
         "enter" -> imeEnter()
         else -> false
     }
@@ -220,6 +215,20 @@ class RemoteAccessibilityService : AccessibilityService() {
     private fun focused(): AccessibilityNodeInfo? =
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            ?: scanFocused()
+
+    /** Last resort: walk the screen tree and look for the item that has focus. */
+    private fun scanFocused(): AccessibilityNodeInfo? {
+        val r = root() ?: return null
+        var found: AccessibilityNodeInfo? = null
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || found != null || depth > 30) return
+            if ((n.isFocused || n.isAccessibilityFocused) && n.isVisibleToUser) { found = n; return }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(r, 0)
+        return found
+    }
 
     private fun move(dir: Int): Boolean {
         val cur = focused()
@@ -261,7 +270,18 @@ class RemoteAccessibilityService : AccessibilityService() {
             p = p.parent
             depth++
         }
-        return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        // The item does not accept a click: tap the middle of it.
+        if (Build.VERSION.SDK_INT >= 24) {
+            val b = bounds(n)
+            if (!b.isEmpty) {
+                val path = Path().apply { moveTo(b.centerX().toFloat(), b.centerY().toFloat()) }
+                val g = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build()
+                return dispatchGesture(g, null, null)
+            }
+        }
+        return false
     }
 
     private fun bounds(n: AccessibilityNodeInfo): Rect = Rect().also { n.getBoundsInScreen(it) }
@@ -270,7 +290,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         val out = ArrayList<AccessibilityNodeInfo>()
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 30 || out.size > 300) return
-            if (n.isFocusable && n.isVisibleToUser && n.isEnabled && !bounds(n).isEmpty) out.add(n)
+            if ((n.isFocusable || n.isClickable) && n.isVisibleToUser && n.isEnabled && !bounds(n).isEmpty) out.add(n)
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(root, 0)

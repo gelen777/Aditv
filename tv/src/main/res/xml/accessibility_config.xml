@@ -2,12 +2,13 @@
 <!--
   Lightweight on purpose: the service receives almost no events (only rare window changes)
   and reads the screen only at the moment a key is pressed on the phone.
-  Subscribing to focus events or "not important views" makes the whole TV slow.
+  "Not important views" are included: TV apps (players, torrent clients, launchers) mark most
+  of their buttons as "not important", and without this flag the remote cannot see or focus them.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
+    android:accessibilityFlags="flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:notificationTimeout="1000"

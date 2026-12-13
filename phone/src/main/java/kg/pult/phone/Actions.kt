@@ -93,6 +93,7 @@ object Actions {
         // Through the phone when: old TV (HTTPS problems), or Just Player must get a site that needs
         // special headers (Just Player cannot send Referer/Cookie itself — the phone does it).
         val needRelay = !phoneUrl && url.startsWith("http") && (
+            isPhoneLocal(url) ||
             (url.startsWith("https") && AppState.tvSdk in 1..25) ||
                 (AppState.tvPlayer == "just" && !params["headers"].isNullOrBlank())
             )
@@ -127,6 +128,12 @@ object Actions {
                 AppState.message = "Не удалось установить Just Player на ТВ: ${AppState.friendly(e)}"
             }
         }, "install-just").start()
+    }
+
+    /** Address that only the phone itself can reach (torrent servers like TorrServe listen on 127.0.0.1). */
+    private fun isPhoneLocal(url: String): Boolean {
+        val h = Uri.parse(url).host?.lowercase() ?: return false
+        return h == "127.0.0.1" || h == "localhost" || h == "0.0.0.0" || h == "::1" || h == "[::1]"
     }
 
     private fun relayParams(client: TvClient, params: Map<String, String>): Map<String, String> {
@@ -275,12 +282,9 @@ object Actions {
             cast(c, client, uri)
             return
         }
-        var url = uri.toString()
-        val host = uri.host?.lowercase()
-        if (host == "127.0.0.1" || host == "localhost" || host == "0.0.0.0" || host == "::1" || host == "[::1]") {
-            val ip = client.phoneIp()
-            url = uri.buildUpon().encodedAuthority(ip + (if (uri.port > 0) ":${uri.port}" else "")).build().toString()
-        }
+        // Torrent servers (TorrServe, Lampa…) listen on 127.0.0.1 only: the TV cannot reach them,
+        // so play() sends such links through the phone (relay) with the original address.
+        val url = uri.toString()
         val name = title?.takeIf { it.isNotBlank() }
             ?: Uri.decode(uri.lastPathSegment ?: "").ifBlank { "Видео" }
         val params = mutableMapOf("url" to url, "title" to name)
