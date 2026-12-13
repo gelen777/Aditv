@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
 
     private fun open(f: File) {
         when (Storage.kind(f)) {
-            Storage.Kind.MEDIA -> PlayerActivity.start(this, Uri.fromFile(f).toString(), f.name)
+            Storage.Kind.MEDIA -> PlayerPref.playFile(this, f)
             Storage.Kind.APK -> Thread {
                 try {
                     Installer.installFile(this, f)
@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
         var pending by remember { mutableStateOf(false) }
         var adbStatus by remember { mutableStateOf(Adb.status) }
         var adbReady by remember { mutableStateOf(Adb.ready) }
+        var playerMode by remember { mutableStateOf(PlayerPref.get(this@MainActivity)) }
         val firstFocus = remember { FocusRequester() }
 
         LaunchedEffect(visible) {
@@ -196,6 +197,11 @@ class MainActivity : ComponentActivity() {
                         // Old Android: one switch "Unknown sources" in Security settings.
                         openSettings(Settings.ACTION_SECURITY_SETTINGS)
                     }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
+                TvButton("Плеер для видео: ${PlayerPref.label(playerMode)}") {
+                    playerMode = PlayerPref.cycle(this@MainActivity)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {

@@ -94,6 +94,40 @@ object TvApps {
 }
 
 /** Opens a video in another player app on the TV (Just Player by default). */
+/** Which player the TV uses for video, chosen on the TV itself: "auto" = as the phone asks. */
+object PlayerPref {
+    val modes = listOf("auto", "just", "ask", "pultv")
+
+    fun get(c: Context): String =
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("player", "auto").orEmpty().takeIf { it in modes } ?: "auto"
+
+    fun cycle(c: Context): String {
+        val next = modes[(modes.indexOf(get(c)) + 1) % modes.size]
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putString("player", next).apply()
+        return next
+    }
+
+    fun label(m: String) = when (m) {
+        "just" -> "всегда Just Player"
+        "ask" -> "всегда спрашивать"
+        "pultv" -> "встроенный PultTV"
+        else -> "как просит телефон"
+    }
+
+    /** The player to use: the TV's own choice wins, otherwise what the phone asked for. */
+    fun effective(c: Context, fromPhone: String): String = get(c).let { if (it == "auto") fromPhone else it }
+
+    /** A video file stored on the TV. */
+    fun playFile(c: Context, f: java.io.File) {
+        val mode = get(c)
+        if (mode == "just" || mode == "ask") {
+            val uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".files", f)
+            if (ExternalPlayer.open(c, mode, uri.toString(), f.name, null, Storage.mime(f))) return
+        }
+        PlayerActivity.start(c, Uri.fromFile(f).toString(), f.name)
+    }
+}
+
 object ExternalPlayer {
     const val JUST_PLAYER = "com.brouken.player"
 
@@ -116,6 +150,7 @@ object ExternalPlayer {
             else -> "video/*"
         }
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), type)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (!title.isNullOrBlank()) {
             i.putExtra("title", title)
             i.putExtra(Intent.EXTRA_TITLE, title)

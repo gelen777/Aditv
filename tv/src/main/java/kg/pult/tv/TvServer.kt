@@ -128,7 +128,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 val url = p["url"].orEmpty()
                 TvLog.add("/play плеер=${p["player"]} тип=${p["mime"]} адрес=$url")
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
-                val player = p["player"].orEmpty()
+                val player = PlayerPref.effective(ctx, p["player"].orEmpty())
                 val external = player != "" && player != "pultv" &&
                     ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
                 TvLog.add("внешний плеер открыт=$external, Just Player установлен=${ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)}, ошибка=${ExternalPlayer.lastError}")
@@ -265,7 +265,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 val f = Storage.find(ctx, p["name"].orEmpty())
                     ?: return error(Response.Status.NOT_FOUND, "Файл не найден")
                 when (Storage.kind(f)) {
-                    Storage.Kind.MEDIA -> PlayerActivity.start(ctx, Uri.fromFile(f).toString(), f.name)
+                    Storage.Kind.MEDIA -> PlayerPref.playFile(ctx, f)
                     Storage.Kind.APK -> {
                         Installer.installFile(ctx, f)
                         return ok(JSONObject().put("seq", Installer.seq).put("install", true))
