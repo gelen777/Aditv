@@ -69,6 +69,10 @@ class BrowserActivity : Activity() {
     private val frameQueue = ArrayDeque<String>()
     private val triedFrames = HashSet<String>()
     private var presentScheduled = false
+    /** Send to the TV as soon as a video starts on the site (no button needed). */
+    private var autoSend = true
+    private var autoSendScheduled = false
+    private var lastAutoSend = 0L
     private var searchStarted = 0L
     private lateinit var status: android.widget.TextView
     private val ADS = Regex("(googletagmanager|doubleclick|googlesyndication|facebook|vk\\.com/widget|yandex\\.ru/(metrika|ads)|mc\\.yandex|recaptcha|disqus|telegram)", RegexOption.IGNORE_CASE)
@@ -134,6 +138,21 @@ class BrowserActivity : Activity() {
     private fun scan() {
         if (!autoMode) return
         web.evaluateJavascript(scanJs, null)
+    }
+
+    /** User pressed play on the site: collect the variants for a moment, then send to the TV. */
+    private fun maybeAutoSend() {
+        if (!autoSend || autoSendScheduled) return
+        if (System.currentTimeMillis() - lastAutoSend < 8000) return // same video, already sent
+        autoSendScheduled = true
+        status.visibility = View.VISIBLE
+        status.text = "📺 Видео найдено — отправляю на ТВ…"
+        handler.postDelayed({
+            autoSendScheduled = false
+            status.visibility = View.GONE
+            lastAutoSend = System.currentTimeMillis()
+            chooseAndCast()
+        }, 2500)
     }
 
     private fun schedulePresent() {
@@ -212,6 +231,21 @@ class BrowserActivity : Activity() {
         }
         bar.addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Button(this).apply { text = "→"; setOnClickListener { go(address.text.toString()) } })
+        autoSend = getSharedPreferences("pult", MODE_PRIVATE).getBoolean("autoSend", true)
+        bar.addView(Button(this).apply {
+            fun label() { text = if (autoSend) "📺 Авто" else "📺 Выкл" }
+            label()
+            setOnClickListener {
+                autoSend = !autoSend
+                getSharedPreferences("pult", MODE_PRIVATE).edit().putBoolean("autoSend", autoSend).apply()
+                label()
+                Toast.makeText(
+                    this@BrowserActivity,
+                    if (autoSend) "Включили видео на сайте — оно само пойдёт на ТВ" else "Отправка на ТВ — кнопкой «▶ На ТВ»",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        })
         bar.addView(Button(this).apply {
             text = "★"
             setOnClickListener {
@@ -289,7 +323,7 @@ class BrowserActivity : Activity() {
                     found.add(Found(u, ref, origin))
                     runOnUiThread {
                         showCast()
-                        if (autoMode) schedulePresent()
+                        if (autoMode) schedulePresent() else maybeAutoSend()
                     }
                 }
                 return null
@@ -387,7 +421,12 @@ class BrowserActivity : Activity() {
         thread {
             try {
                 Actions.castExternal(this, c, Uri.parse(f.url), mime, title, headers)
-                runOnUiThread { Toast.makeText(this, "▶ На ТВ: $title", Toast.LENGTH_SHORT).show() }
+                runOnUiThread {
+                    Toast.makeText(this, "▶ На ТВ: $title", Toast.LENGTH_SHORT).show()
+                    lastAutoSend = System.currentTimeMillis()
+                    found.clear()
+                    castButton.visibility = View.GONE
+                }
             } catch (e: Exception) {
                 runOnUiThread { Toast.makeText(this, AppState.friendly(e), Toast.LENGTH_LONG).show() }
             }
