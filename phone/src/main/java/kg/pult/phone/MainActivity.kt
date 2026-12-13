@@ -723,6 +723,32 @@ fun CastScreen() {
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        if (Series.episodes.size > 1) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Сериал из торрента — серий: ${Series.episodes.size}", fontWeight = FontWeight.SemiBold)
+                    Text(Series.episodes.getOrNull(Series.current)?.title.orEmpty(), fontSize = 13.sp, maxLines = 2)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = Series.hasPrev(), onClick = {
+                            scope.tv { Actions.playEpisode(it, Series.current - 1) }
+                        }) { Text("⏮ Прошлая") }
+                        Button(enabled = Series.hasNext(), onClick = {
+                            scope.tv { Actions.playEpisode(it, Series.current + 1) }
+                        }) { Text("Следующая серия ⏭") }
+                    }
+                    var open by remember { mutableStateOf(false) }
+                    TextButton(onClick = { open = !open }) { Text(if (open) "Скрыть список" else "Все серии") }
+                    if (open) {
+                        Series.episodes.forEachIndexed { n, ep ->
+                            TextButton(onClick = { scope.tv { Actions.playEpisode(it, n) } }) {
+                                Text((if (n == Series.current) "▶ " else "") + ep.title, fontSize = 13.sp, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         val st = status
         if (st != null && st.optBoolean("active")) {
             Card(Modifier.fillMaxWidth()) {

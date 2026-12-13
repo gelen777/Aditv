@@ -304,12 +304,23 @@ object Actions {
         val url = uri.toString()
         val name = title?.takeIf { it.isNotBlank() }
             ?: Uri.decode(uri.lastPathSegment ?: "").ifBlank { "Видео" }
+        // A series from a torrent: remember all its episodes for "next episode".
+        Thread({ try { Series.remember(url) } catch (_: Exception) {} }, "series").start()
         val params = mutableMapOf("url" to url, "title" to name)
         if (!mime.isNullOrBlank()) params["mime"] = mime
         if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
         play(client, params)
         AppState.tab = 2
         AppState.message = "▶ «$name» — на ТВ"
+    }
+
+    /** Starts another episode of the current torrent series on the TV (the player on the TV is replaced). */
+    fun playEpisode(client: TvClient, pos: Int) {
+        val ep = Series.episodes.getOrNull(pos) ?: return
+        Series.current = pos
+        PultLog.add("серия «${ep.title}» (index=${ep.index})")
+        play(client, mapOf("url" to ep.url, "title" to ep.title))
+        AppState.message = "▶ ${ep.title}"
     }
 
     fun castLink(client: TvClient, link: String) {
