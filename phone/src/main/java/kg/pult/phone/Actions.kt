@@ -33,6 +33,8 @@ object AppState {
     var tab by mutableIntStateOf(0)
     var update by mutableStateOf<Updater.Remote?>(null)
     var tvVersion by mutableIntStateOf(0)
+    /** True only while the app is on screen: no polling of the TV in the background. */
+    var visible by mutableStateOf(false)
 
     val client: TvClient? get() = tv?.let { TvClient(it) }
 

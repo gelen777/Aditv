@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lightweight on purpose: the service receives almost no events (only rare window changes)
+  and reads the screen only at the moment a key is pressed on the phone.
+  Subscribing to focus events or "not important views" makes the whole TV slow.
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeViewFocused"
+    android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
+    android:accessibilityFlags="flagDefault"
     android:canRetrieveWindowContent="true"
-    android:canPerformGestures="true"
-    android:notificationTimeout="100"
+    android:notificationTimeout="1000"
     android:description="@string/acc_desc" />

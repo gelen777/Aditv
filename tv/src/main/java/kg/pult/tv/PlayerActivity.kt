@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
@@ -33,43 +34,68 @@ class PlayerActivity : Activity() {
 
     private lateinit var view: PlayerView
     private var player: ExoPlayer? = null
+    private var url: String? = null
+    private var title: String = ""
+    private var resumePosition = 0L
+    private var resumePlaying = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = PlayerView(this)
+        view.keepScreenOn = true
         setContentView(view)
-        val p = ExoPlayer.Builder(this).build()
-        p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@PlayerActivity, "Ошибка видео: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
-            }
-        })
-        player = p
-        view.player = p
-        PlayerControl.attach(p, this, view)
-        load(intent)
+        takeIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        load(intent)
+        takeIntent(intent)
+        player?.let { load(it) }
     }
 
-    private fun load(i: Intent?) {
-        val url = i?.getStringExtra("url") ?: return
-        val title = i.getStringExtra("title").orEmpty()
+    private fun takeIntent(i: Intent?) {
+        val u = i?.getStringExtra("url") ?: return
+        url = u
+        title = i.getStringExtra("title").orEmpty()
+        resumePosition = 0L
+        resumePlaying = true
+    }
+
+    /** The player exists only while the screen is visible: decoder and memory are freed on leaving. */
+    override fun onStart() {
+        super.onStart()
+        if (player == null) {
+            // Moderate buffer: enough for smooth Wi-Fi playback without eating the TV's small RAM.
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 40_000, 1_500, 3_000)
+                .build()
+            val p = ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .build()
+            p.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(this@PlayerActivity, "Ошибка видео: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                }
+            })
+            player = p
+            view.player = p
+            PlayerControl.attach(p, this, view)
+            load(p)
+        }
+    }
+
+    private fun load(p: ExoPlayer) {
+        val u = url ?: return
         PlayerControl.title = title
         val item = MediaItem.Builder()
-            .setUri(url)
+            .setUri(u)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
             .build()
-        player?.apply {
-            setMediaItem(item)
-            prepare()
-            playWhenReady = true
-        }
+        p.setMediaItem(item, resumePosition)
+        p.prepare()
+        p.playWhenReady = resumePlaying
     }
 
     override fun onResume() {
@@ -84,17 +110,16 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        player?.pause()
-    }
-
-    override fun onDestroy() {
         player?.let {
+            resumePosition = it.currentPosition
+            resumePlaying = it.playWhenReady
             PlayerControl.detach(it)
+            view.player = null
             it.release()
         }
         player = null
-        super.onDestroy()
     }
+
 }
 
 /** Lets the HTTP server (background threads) control the player on the main thread. */

@@ -102,6 +102,16 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppState.visible = true
+    }
+
+    override fun onPause() {
+        AppState.visible = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
@@ -227,7 +237,8 @@ fun App() {
 @Composable
 fun TvHeader(tv: Tv) {
     val ctx = LocalContext.current
-    LaunchedEffect(tv) {
+    LaunchedEffect(tv, AppState.visible) {
+        if (!AppState.visible) return@LaunchedEffect
         while (true) {
             val info = withContext(Dispatchers.IO) { runCatching { TvClient(tv).get("/info") }.getOrNull() }
             if (info != null) {
@@ -493,11 +504,13 @@ fun CastScreen() {
         }
     }
 
-    LaunchedEffect(AppState.tv) {
+    LaunchedEffect(AppState.tv, AppState.visible) {
+        if (!AppState.visible) return@LaunchedEffect
         while (true) {
             val c = AppState.client
             if (c != null) status = withContext(Dispatchers.IO) { runCatching { c.get("/status") }.getOrNull() }
-            delay(1000)
+            // Poll often only while something is playing.
+            delay(if (status?.optBoolean("active") == true) 1000 else 4000)
         }
     }
 

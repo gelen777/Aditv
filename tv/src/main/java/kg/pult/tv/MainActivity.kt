@@ -29,7 +29,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,26 +41,34 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
 
-    private val tick = mutableIntStateOf(0)
+    /** True only while the screen is visible: background refresh stops when the user leaves the app. */
+    private val visible = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ServerService.start(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Home(tick.intValue)
+                Home(visible.value)
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        tick.intValue++
+        visible.value = true
+    }
+
+    override fun onPause() {
+        visible.value = false
+        super.onPause()
     }
 
     private fun openSettings(action: String, withPackage: Boolean = false) {
@@ -93,22 +100,29 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Home(tick: Int) {
-        var files by remember { mutableStateOf(Storage.list(this)) }
+    private fun Home(visible: Boolean) {
+        var files by remember { mutableStateOf(emptyList<File>()) }
         var accOn by remember { mutableStateOf(false) }
         var canInstall by remember { mutableStateOf(true) }
         var ip by remember { mutableStateOf<String?>(null) }
         var updateMsg by remember { mutableStateOf("") }
         val firstFocus = remember { FocusRequester() }
 
-        LaunchedEffect(tick) {
+        LaunchedEffect(visible) {
+            if (!visible) return@LaunchedEffect
+            var n = 0
             while (true) {
-                files = Storage.list(this@MainActivity)
+                // Disk and network checks run off the UI thread; slow ones only every few seconds.
+                val newFiles = withContext(Dispatchers.IO) { Storage.list(this@MainActivity) }
+                if (newFiles.map { it.name to it.length() } != files.map { it.name to it.length() }) files = newFiles
                 accOn = RemoteAccessibilityService.instance != null
-                canInstall = Installer.canInstall(this@MainActivity)
-                ip = TvServer.localIp()
+                if (n % 5 == 0) {
+                    canInstall = Installer.canInstall(this@MainActivity)
+                    ip = withContext(Dispatchers.IO) { TvServer.localIp() }
+                }
                 if (Installer.lastMessage.isNotBlank()) updateMsg = Installer.lastMessage
-                delay(1000)
+                n++
+                delay(2000)
             }
         }
         LaunchedEffect(Unit) {

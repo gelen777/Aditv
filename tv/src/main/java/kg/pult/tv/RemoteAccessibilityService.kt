@@ -24,6 +24,11 @@ class RemoteAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        // We never need events: switch them off entirely so Android sends us nothing.
+        try {
+            serviceInfo = serviceInfo?.apply { eventTypes = 0 }
+        } catch (_: Exception) {
+        }
         TvServer.ensureStarted(this)
     }
 
@@ -73,12 +78,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun root(): AccessibilityNodeInfo? =
-        rootInActiveWindow ?: try {
-            windows.firstOrNull { it.isActive || it.isFocused }?.root
-        } catch (e: Exception) {
-            null
-        }
+    private fun root(): AccessibilityNodeInfo? = rootInActiveWindow
 
     private fun focused(): AccessibilityNodeInfo? =
         findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
@@ -132,7 +132,7 @@ class RemoteAccessibilityService : AccessibilityService() {
     private fun collect(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 40 || out.size > 600) return
+            if (n == null || depth > 30 || out.size > 300) return
             if (n.isFocusable && n.isVisibleToUser && n.isEnabled && !bounds(n).isEmpty) out.add(n)
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
