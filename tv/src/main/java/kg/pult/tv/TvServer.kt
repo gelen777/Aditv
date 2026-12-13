@@ -120,7 +120,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             "/play" -> {
                 val url = p["url"].orEmpty()
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
-                PlayerActivity.start(ctx, url, p["title"])
+                PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
                 ok()
             }
 

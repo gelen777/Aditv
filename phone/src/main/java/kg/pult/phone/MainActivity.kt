@@ -118,6 +118,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShare(i: Intent?) {
+        if (i?.action == Intent.ACTION_VIEW) {
+            handleExternalPlayer(i)
+            return
+        }
         if (i?.action != Intent.ACTION_SEND) return
         val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
             i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -134,6 +138,39 @@ class MainActivity : ComponentActivity() {
                 scope.launch(Dispatchers.IO) {
                     try { Actions.openLink(c, link); AppState.tab = 2 } catch (e: Exception) { AppState.message = AppState.friendly(e) }
                 }
+            }
+        }
+    }
+
+    /** Another app chose PultTV as its video player: send the video to the TV right away. */
+    private fun handleExternalPlayer(i: Intent) {
+        val uri = i.data ?: return
+        intent = Intent(this, MainActivity::class.java) // do not replay on rotation
+        val c = AppState.client
+        if (c == null) {
+            AppState.message = "Сначала подключите телевизор, затем снова выберите PultTV в приложении"
+            return
+        }
+        val ex = i.extras
+        val title = listOf("title", Intent.EXTRA_TITLE, "android.intent.extra.title", "name", "filename")
+            .firstNotNullOfOrNull { k -> ex?.get(k)?.toString()?.takeIf { it.isNotBlank() } }
+        val headers = LinkedHashMap<String, String>()
+        // MX Player style: String[] {"Name", "value", "Name2", "value2"}
+        ex?.getStringArray("headers")?.let { arr ->
+            var k = 0
+            while (k + 1 < arr.size) { headers[arr[k]] = arr[k + 1]; k += 2 }
+        }
+        // Android standard: Bundle of headers
+        @Suppress("DEPRECATION")
+        (ex?.get("android.media.intent.extra.HTTP_HEADERS") as? Bundle)?.let { b ->
+            b.keySet().forEach { key -> b.getString(key)?.let { headers[key] = it } }
+        }
+        AppState.tab = 2
+        scope.launch(Dispatchers.IO) {
+            try {
+                Actions.castExternal(this@MainActivity, c, uri, i.type, title, headers)
+            } catch (e: Exception) {
+                AppState.message = AppState.friendly(e)
             }
         }
     }

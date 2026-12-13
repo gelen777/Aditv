@@ -141,6 +141,33 @@ object Actions {
         if (urls.size > 1) AppState.message = "Листайте фото стрелками ◀ ▶ на пульте"
     }
 
+    /**
+     * A video handed over by another app ("Open in / external player").
+     * Local addresses (127.0.0.1 — e.g. TorrServe used by Lampa) are replaced with the phone's
+     * Wi-Fi address so the TV can reach them.
+     */
+    fun castExternal(c: Context, client: TvClient, uri: Uri, mime: String?, title: String?, headers: Map<String, String>) {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "content" || scheme == "file") {
+            cast(c, client, uri)
+            return
+        }
+        var url = uri.toString()
+        val host = uri.host?.lowercase()
+        if (host == "127.0.0.1" || host == "localhost" || host == "0.0.0.0" || host == "::1" || host == "[::1]") {
+            val ip = client.phoneIp()
+            url = uri.buildUpon().encodedAuthority(ip + (if (uri.port > 0) ":${uri.port}" else "")).build().toString()
+        }
+        val name = title?.takeIf { it.isNotBlank() }
+            ?: Uri.decode(uri.lastPathSegment ?: "").ifBlank { "Видео" }
+        val params = mutableMapOf("url" to url, "title" to name)
+        if (!mime.isNullOrBlank()) params["mime"] = mime
+        if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
+        client.get("/play", params)
+        AppState.tab = 2
+        AppState.message = "▶ «$name» — на ТВ"
+    }
+
     fun castLink(client: TvClient, link: String) {
         client.get("/play", mapOf("url" to link.trim(), "title" to link.trim().substringAfterLast('/')))
     }

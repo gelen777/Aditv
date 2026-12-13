@@ -13,7 +13,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
@@ -23,10 +27,12 @@ import java.util.concurrent.TimeUnit
 class PlayerActivity : Activity() {
 
     companion object {
-        fun start(c: Context, url: String, title: String?) {
+        fun start(c: Context, url: String, title: String?, headers: String? = null, mime: String? = null) {
             val i = Intent(c, PlayerActivity::class.java)
                 .putExtra("url", url)
                 .putExtra("title", title ?: "")
+                .putExtra("headers", headers ?: "")
+                .putExtra("mime", mime ?: "")
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             Ui.start(c, i)
         }
@@ -36,6 +42,8 @@ class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var url: String? = null
     private var title: String = ""
+    private var headers: Map<String, String> = emptyMap()
+    private var mime: String = ""
     private var resumePosition = 0L
     private var resumePlaying = true
 
@@ -59,6 +67,11 @@ class PlayerActivity : Activity() {
         val u = i?.getStringExtra("url") ?: return
         url = u
         title = i.getStringExtra("title").orEmpty()
+        mime = i.getStringExtra("mime").orEmpty()
+        headers = try {
+            val j = org.json.JSONObject(i.getStringExtra("headers").orEmpty().ifBlank { "{}" })
+            j.keys().asSequence().associateWith { j.optString(it) }
+        } catch (e: Exception) { emptyMap() }
         resumePosition = 0L
         resumePlaying = true
     }
@@ -86,14 +99,30 @@ class PlayerActivity : Activity() {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun load(p: ExoPlayer) {
         val u = url ?: return
         PlayerControl.title = title
-        val item = MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setUri(u)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-            .build()
-        p.setMediaItem(item, resumePosition)
+        // Stream type hint from the app (links to HLS/DASH often have no file extension).
+        when {
+            mime.contains("mpegurl", true) || u.contains(".m3u8", true) -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            mime.contains("dash", true) || u.contains(".mpd", true) -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        val item = builder.build()
+        // Some sites need the same headers the app used (User-Agent, Referer, Cookie).
+        val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+            ?: "Mozilla/5.0 (Linux; Android) PultTV"
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(ua)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", true) })
+        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)).createMediaSource(item)
+        p.setMediaSource(source, resumePosition)
         p.prepare()
         p.playWhenReady = resumePlaying
     }
