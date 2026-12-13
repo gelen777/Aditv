@@ -26,6 +26,7 @@ object Updater {
     fun isNewer(r: Remote) = r.code > BuildConfig.VERSION_CODE
 
     fun download(c: Context, fileName: String, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+        // Folder shared with the Android installer through FileProvider.
         val dir = File(c.cacheDir, "update")
         dir.deleteRecursively()
         dir.mkdirs()

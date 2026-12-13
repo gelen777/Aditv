@@ -24,15 +24,38 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Собрать оба приложения
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Переименовать APK
         run: |
           mkdir out
-          cp phone/build/outputs/apk/debug/phone-debug.apk out/PultTV-phone.apk
-          cp tv/build/outputs/apk/debug/tv-debug.apk out/PultTV-tv.apk
-          echo "{\"versionCode\": $GITHUB_RUN_NUMBER, \"versionName\": \"1.0.$GITHUB_RUN_NUMBER\"}" > out/version.json
+          cp phone/build/outputs/apk/release/phone-release.apk out/PultTV-phone.apk
+          cp tv/build/outputs/apk/release/tv-release.apk out/PultTV-tv.apk
+          ls -la out
+
+      # Fast mirrors: APKs go to the "apk" branch, served by jsDelivr CDN and raw.githubusercontent.
+      - name: Опубликовать APK на зеркала (быстрая загрузка)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir pub && cp out/*.apk pub/
+          cd pub
+          git init -q -b apk
+          git -c user.name=ci -c user.email=ci@localhost add .
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "APK 1.0.$GITHUB_RUN_NUMBER"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk
+          SHA=$(git rev-parse HEAD)
+          cd ..
+          cat > out/version.json <<JSON
+          {"versionCode": $GITHUB_RUN_NUMBER, "versionName": "1.0.$GITHUB_RUN_NUMBER",
+           "mirrors": ["https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@$SHA/",
+                       "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$SHA/",
+                       "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/"]}
+          JSON
           cat out/version.json
+          # Warm up the CDN so the first user download is fast.
+          curl -s -o /dev/null "https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@$SHA/PultTV-phone.apk" || true
+          curl -s -o /dev/null "https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@$SHA/PultTV-tv.apk" || true
 
       - uses: actions/upload-artifact@v4
         with:
