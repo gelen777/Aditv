@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -143,6 +144,7 @@ object Actions {
     fun sendApkFile(c: Context, client: TvClient, uri: Uri) {
         val p = describe(c, uri)
         val group = UUID.randomUUID().toString()
+        val started = System.currentTimeMillis()
         try {
             AppState.transfer = Transfer(p.name, 0, p.size)
             val input = c.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Не удалось открыть файл")
@@ -151,6 +153,7 @@ object Actions {
                     AppState.transfer = Transfer(p.name, done, p.size)
                 }
             }
+            reportSpeed(p.size, started)
             finishInstall(client, group)
         } finally {
             AppState.transfer = null
@@ -161,6 +164,7 @@ object Actions {
         val group = UUID.randomUUID().toString()
         val total = files.sumOf { it.length() }
         var before = 0L
+        val started = System.currentTimeMillis()
         try {
             files.forEachIndexed { i, f ->
                 AppState.transfer = Transfer(title, before, total)
@@ -171,14 +175,25 @@ object Actions {
                 }
                 before += f.length()
             }
+            reportSpeed(total, started)
             finishInstall(client, group)
         } finally {
             AppState.transfer = null
         }
     }
 
+    private fun reportSpeed(bytes: Long, started: Long) {
+        val sec = (System.currentTimeMillis() - started) / 1000.0
+        if (sec > 0.5) {
+            val mbps = bytes / 1048576.0 / sec
+            Log.i("PultTV", "Передано ${humanSize(bytes)} за ${"%.1f".format(sec)} с")
+            if (mbps < 1.0) {
+                AppState.message = "Wi-Fi медленный: ${"%.1f".format(mbps)} МБ/с. Поставьте роутер ближе к ТВ или используйте 5 ГГц."
+            }
+        }
+    }
+
     private fun finishInstall(client: TvClient, group: String) {
-        AppState.message = "Файл передан, ТВ готовит установку…"
         val r = client.get("/apk/install", mapOf("group" to group), timeoutMs = 180_000)
         AppState.tab = 0
         watchInstall(client, r.optInt("seq", -1))
@@ -192,7 +207,7 @@ object Actions {
         var lastMsg = ""
         val until = System.currentTimeMillis() + 5 * 60_000
         while (System.currentTimeMillis() < until) {
-            Thread.sleep(1500)
+            Thread.sleep(700)
             val st = try { client.get("/installstatus") } catch (e: Exception) {
                 // The TV app itself may restart while it is being updated.
                 continue

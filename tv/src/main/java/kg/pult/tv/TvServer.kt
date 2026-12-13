@@ -173,19 +173,19 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             }
 
             "/apk" -> {
+                // The APK goes straight from Wi-Fi into the Android installer: no temporary copy on disk.
                 val group = safeGroup(p["group"].orEmpty())
-                val dir = File(ctx.cacheDir, "apk/$group")
                 val name = Storage.safeName(p["name"].orEmpty().ifBlank { "part.apk" })
-                receiveBody(s, File(dir, name))
+                val len = s.headers["content-length"]?.toLongOrNull()
+                    ?: return error(Response.Status.BAD_REQUEST, "Content-Length required")
+                Installer.writePart(ctx, group, name, len, s.inputStream)
                 ok()
             }
 
             "/apk/install" -> {
                 val group = safeGroup(p["group"].orEmpty())
-                val dir = File(ctx.cacheDir, "apk/$group")
-                val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name }
-                if (files.isNullOrEmpty()) return error(Response.Status.NOT_FOUND, "APK не получен")
-                Installer.install(ctx, files, deleteAfter = true)
+                if (!Installer.hasGroup(group)) return error(Response.Status.NOT_FOUND, "APK не получен")
+                Installer.commitGroup(ctx, group)
                 ok(JSONObject().put("canInstall", Installer.canInstall(ctx)).put("seq", Installer.seq))
             }
 

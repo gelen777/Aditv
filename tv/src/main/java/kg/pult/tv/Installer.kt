@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.widget.Toast
+import java.io.EOFException
 import java.io.File
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Installs one APK or a set of split APKs (base + config parts) using PackageInstaller.
@@ -28,6 +31,69 @@ object Installer {
 
     fun canInstall(c: Context): Boolean =
         Build.VERSION.SDK_INT < 26 || c.packageManager.canRequestPackageInstalls()
+
+    /** Install sessions being filled directly from the network: group -> session id. */
+    private val groups = ConcurrentHashMap<String, Int>()
+    @Volatile private var commitAt = 0L
+
+    fun hasGroup(group: String) = groups.containsKey(group)
+
+    /** Writes one APK part from the network straight into the install session. */
+    fun writePart(c: Context, group: String, name: String, len: Long, input: InputStream) {
+        val pi = c.packageManager.packageInstaller
+        val id = groups.getOrPut(group) {
+            seq++
+            pendingConfirm = null
+            set(State.WORKING, "Получаю приложение…")
+            pi.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL))
+        }
+        try {
+            pi.openSession(id).use { session ->
+                session.openWrite(name, 0, len).use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var left = len
+                    while (left > 0) {
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n < 0) throw EOFException("Передача прервалась")
+                        out.write(buf, 0, n)
+                        left -= n
+                    }
+                    session.fsync(out)
+                }
+            }
+        } catch (e: Exception) {
+            groups.remove(group)
+            try { pi.abandonSession(id) } catch (_: Exception) {}
+            set(State.ERROR, "Ошибка приёма: ${e.message}")
+            throw e
+        }
+    }
+
+    fun commitGroup(c: Context, group: String) {
+        val id = groups.remove(group) ?: throw IllegalStateException("APK не получен")
+        val pi = c.packageManager.packageInstaller
+        try {
+            pi.openSession(id).use { commit(c, it, id) }
+            set(State.WORKING, "Android проверяет приложение…")
+        } catch (e: Exception) {
+            try { pi.abandonSession(id) } catch (_: Exception) {}
+            set(State.ERROR, "Ошибка: ${e.message}")
+            throw e
+        }
+    }
+
+    private fun commit(c: Context, session: PackageInstaller.Session, id: Int) {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        val pending = PendingIntent.getBroadcast(
+            c, id, Intent(c, InstallReceiver::class.java).setPackage(c.packageName), flags
+        )
+        commitAt = System.currentTimeMillis()
+        session.commit(pending.intentSender)
+    }
+
+    /** Seconds since the install was handed to Android. */
+    fun secondsSinceCommit(): Long = if (commitAt == 0L) 0 else (System.currentTimeMillis() - commitAt) / 1000
 
     fun set(s: State, msg: String) {
         state = s
@@ -51,14 +117,9 @@ object Installer {
                         }
                     }
                 }
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                val pending = PendingIntent.getBroadcast(
-                    c, id, Intent(c, InstallReceiver::class.java).setPackage(c.packageName), flags
-                )
-                session.commit(pending.intentSender)
+                commit(c, session, id)
             }
-            set(State.WORKING, "Проверяю приложение…")
+            set(State.WORKING, "Android проверяет приложение…")
         } catch (e: Exception) {
             try { pi.abandonSession(id) } catch (_: Exception) {}
             set(State.ERROR, "Ошибка: ${e.message}")
@@ -112,7 +173,8 @@ class InstallReceiver : BroadcastReceiver() {
 
             PackageInstaller.STATUS_SUCCESS -> {
                 Installer.pendingConfirm = null
-                Installer.set(Installer.State.DONE, "Приложение установлено ✓")
+                val sec = Installer.secondsSinceCommit()
+                Installer.set(Installer.State.DONE, "Приложение установлено ✓" + if (sec > 0) " (Android устанавливал $sec с)" else "")
                 Toast.makeText(c, "Приложение установлено", Toast.LENGTH_LONG).show()
             }
 
