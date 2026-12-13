@@ -175,82 +175,91 @@ fun ScreenTab() {
             try {
                 MirrorService.start(ctx, res.resultCode, data, tv)
             } catch (e: Exception) {
-                AppState.message = "Не удалось начать показ экрана: ${e.message}"
+                AppState.message = "Не удалось начать показ: ${e.message}"
             }
         } else {
-            AppState.message = "Показ экрана отменён"
+            AppState.message = "Показ отменён"
         }
     }
     fun launchCapture() {
         val mpm = ctx.getSystemService(MediaProjectionManager::class.java)
         capture.launch(mpm.createScreenCaptureIntent())
     }
-    // Sound permission is asked first (Android calls it "record audio" — it captures app sound only).
     val audioPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) AppState.message = "Без разрешения звук останется на телефоне"
         launchCapture()
     }
-    var quiet by remember { mutableStateOf(Quiet.enabled(ctx)) }
-    var quietAccess by remember { mutableStateOf(Quiet.hasAccess(ctx)) }
-    LaunchedEffect(AppState.visible) { quietAccess = Quiet.hasAccess(ctx) }
-
+    fun startWholeScreen() {
+        if (AppState.tv == null) {
+            AppState.message = "Сначала выберите телевизор"
+        } else if (Build.VERSION.SDK_INT >= 29 &&
+            ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            audioPerm.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            launchCapture()
+        }
+    }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.tv { Actions.showPhotos(ctx, it, uris) }
     }
 
+    val phoneApps by produceState<List<AppItem>?>(null) {
+        value = withContext(Dispatchers.IO) { runCatching { Actions.loadApps(ctx) }.getOrDefault(emptyList()) }
+    }
+    var showAll by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // ---- Watch any phone app on the TV
-        Text("📺 Смотреть приложение на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "Выберите приложение — его экран со звуком пойдёт на ТВ, и оно сразу откроется. Выберите фильм и смотрите на ТВ. " +
-                "Остановить — красная кнопка ⏹ или уведомление.",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // ---- Now showing
         if (MirrorService.running) {
-            Button(onClick = { MirrorService.stop(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("⏹ Остановить показ на ТВ") }
-        }
-        val phoneApps by produceState<List<AppItem>?>(null) {
-            value = withContext(Dispatchers.IO) { runCatching { Actions.loadApps(ctx) }.getOrDefault(emptyList()) }
-        }
-        val appsList = phoneApps
-        if (appsList == null) {
-            Text("Загружаю приложения…", fontSize = 13.sp)
-        } else {
-            appsList.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { app ->
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .pointerInput(app.pkg) {
-                                    detectTapGestures(onTap = {
-                                        if (AppState.tv == null) AppState.message = "Сначала выберите телевизор"
-                                        else MirrorStartActivity.watchApp(ctx, app.pkg)
-                                    })
-                                }
-                                .padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            AppIcon(app.pkg)
-                            Text(app.label, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
-                        }
-                    }
-                    repeat(4 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "● Идёт показ на ТВ", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Button(onClick = { MirrorService.stop(ctx) }) { Text("⏹ Стоп") }
                 }
             }
         }
-        HorizontalDivider()
 
-        Text("Экран телефона на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        // ---- Video apps
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Смотреть приложение на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Нажмите — приложение откроется, а его видео со звуком пойдёт на ТВ.", fontSize = 13.sp, color = muted)
+        }
+        val list = phoneApps
+        if (list == null) {
+            Text("Загружаю приложения…", fontSize = 13.sp, color = muted)
+        } else {
+            val video = list.filter { it.video }
+            val others = list.filter { !it.video }
+            if (video.isEmpty()) Text("Видео-приложения не найдены — откройте «Все приложения».", fontSize = 13.sp, color = muted)
+            AppGrid(video) { MirrorStartActivity.watchApp(ctx, it.pkg) }
+            TextButton(onClick = { showAll = !showAll }) {
+                Text(if (showAll) "Скрыть остальные приложения ▴" else "Все приложения (${others.size}) ▾")
+            }
+            if (showAll) AppGrid(others) { MirrorStartActivity.watchApp(ctx, it.pkg) }
+        }
 
-        // Floating button over all apps
+        // ---- Quick actions
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionTile("📱", "Весь экран", "телефона на ТВ", Modifier.weight(1f)) { startWholeScreen() }
+            ActionTile("🖼", "Фото", "показать на ТВ", Modifier.weight(1f)) { photos.launch(arrayOf("image/*")) }
+        }
+
+        // ---- Floating button
         var bubble by remember { mutableStateOf(FloatingButtonService.running) }
         LaunchedEffect(AppState.visible) {
             bubble = FloatingButtonService.running
-            // Came back from the permission screen: turn the button on if allowed now.
             if (ctx.getSharedPreferences("pult", 0).getBoolean("bubbleWanted", false) &&
                 FloatingButtonService.canShow(ctx) && !FloatingButtonService.running
             ) {
@@ -258,150 +267,150 @@ fun ScreenTab() {
             }
         }
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("🫧 Кнопка «📺 На ТВ» поверх всех приложений", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Откройте любое приложение (Etnomedia, Sakura, AnimeOn…), включите фильм и нажмите 📺 — " +
-                                "он пойдёт на ТВ со звуком. ⏹ — остановить. Кнопку можно перетаскивать.",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = bubble, onCheckedChange = { on ->
-                        ctx.getSharedPreferences("pult", 0).edit().putBoolean("bubbleWanted", on).apply()
-                        if (!on) {
-                            FloatingButtonService.stop(ctx); bubble = false
-                        } else if (!FloatingButtonService.canShow(ctx)) {
-                            AppState.message = "Разрешите «Поверх других приложений» для PultTV Пульт и вернитесь"
-                            try {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
-                                )
-                            } catch (_: Exception) {
-                            }
-                        } else {
-                            FloatingButtonService.start(ctx); bubble = true
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Кнопка 📺 поверх приложений", fontWeight = FontWeight.SemiBold)
+                    Text("Включили фильм в любом приложении — нажали 📺.", fontSize = 12.sp, color = muted)
+                }
+                Switch(checked = bubble, onCheckedChange = { on ->
+                    ctx.getSharedPreferences("pult", 0).edit().putBoolean("bubbleWanted", on).apply()
+                    if (!on) {
+                        FloatingButtonService.stop(ctx); bubble = false
+                    } else if (!FloatingButtonService.canShow(ctx)) {
+                        AppState.message = "Разрешите «Поверх других приложений» для PultTV Пульт и вернитесь"
+                        try {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                            )
+                        } catch (_: Exception) {
                         }
-                    })
-                }
-            }
-        }
-        if (MirrorService.running) {
-            Text("● Идёт показ экрана", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-            Button(onClick = { MirrorService.stop(ctx) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text("⏹ Остановить показ экрана", fontSize = 17.sp)
-            }
-        } else {
-            Button(
-                onClick = {
-                    if (AppState.tv == null) {
-                        AppState.message = "Сначала выберите телевизор"
-                    } else if (Build.VERSION.SDK_INT >= 29 &&
-                        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        audioPerm.launch(Manifest.permission.RECORD_AUDIO)
                     } else {
-                        launchCapture()
+                        FloatingButtonService.start(ctx); bubble = true
                     }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) { Text("📱 Показать экран телефона на ТВ", fontSize = 17.sp) }
+                })
+            }
         }
-        // Quality
-        Text("Качество", fontWeight = FontWeight.SemiBold)
-        var quality by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorQuality", "max") ?: "max") }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("normal" to "Обычное", "high" to "Высокое", "max" to "Максимум").forEach { (m, label) ->
-                val pick = {
-                    quality = m
-                    ctx.getSharedPreferences("pult", 0).edit().putString("mirrorQuality", m).apply()
-                    if (MirrorService.running) AppState.message = "Новое качество — при следующем запуске показа"
+
+        // ---- Settings (collapsed)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { showSettings = !showSettings }) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⚙ Настройки показа", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(if (showSettings) "▴" else "▾", fontSize = 18.sp)
                 }
-                if (quality == m) Button(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
-                else OutlinedButton(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
+                if (showSettings) ScreenSettings(scope)
             }
         }
         Text(
-            when (quality) {
-                "normal" -> "720p, 30 кадров/с — для слабого Wi-Fi."
-                "high" -> "1080p, 60 кадров/с."
-                else -> "Родное разрешение экрана телефона, 60 кадров/с, 20 Мбит/с. Нужен хороший Wi-Fi (лучше 5 ГГц)."
-            } + " Показ экрана не может быть выше разрешения экрана телефона. 4K-фильм с телефона в настоящем 4K — через вкладку «Кино»: ТВ получает исходный файл без потерь.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            "Показ работает, пока приложение открыто на телефоне. Чтобы пользоваться телефоном во время фильма — " +
+                "вкладка «Кино» (файлы, Telegram, сайты).",
+            fontSize = 12.sp, color = muted
         )
+    }
+}
 
-        // "Only video": the TV shows just the video area of the phone picture
-        OnlyVideoControls()
-
-        // Picture size on the TV
-        Text("Размер картинки на ТВ", fontWeight = FontWeight.SemiBold)
-        var mode by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorMode", "fit") ?: "fit") }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("fit" to "Вписать", "fill" to "На весь экран", "stretch" to "Растянуть").forEach { (m, label) ->
-                val pick = {
-                    mode = m
-                    ctx.getSharedPreferences("pult", 0).edit().putString("mirrorMode", m).apply()
-                    scope.tv { it.get("/mirror/mode", mapOf("m" to m)) }
+/** Grid of app icons, 4 per row. */
+@Composable
+fun AppGrid(apps: List<AppItem>, onTap: (AppItem) -> Unit) {
+    apps.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { app ->
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .pointerInput(app.pkg) {
+                            detectTapGestures(onTap = {
+                                if (AppState.tv == null) AppState.message = "Сначала выберите телевизор" else onTap(app)
+                            })
+                        }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AppIcon(app.pkg)
+                    Text(
+                        app.label, fontSize = 12.sp, maxLines = 1, textAlign = TextAlign.Center,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
-                if (mode == m) Button(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
-                else OutlinedButton(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
             }
+            repeat(4 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
         }
-        Text(
-            "«На весь экран» — без чёрных полос, края картинки немного обрезаются. «Растянуть» — без обрезки, но картинка вытягивается. " +
-                "Для фильма поверните телефон горизонтально.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    }
+}
 
-        Text(
-            "Всё, что на экране телефона, появится на ТВ вместе со звуком (Android 10+). " +
-                "Поверните телефон — картинка на ТВ повернётся. " +
-                "Некоторые онлайн-кинотеатры запрещают передавать свой звук и изображение — тогда на ТВ будет тишина или чёрный экран.",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        // Hide notifications on the TV
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Скрывать уведомления", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "На время показа включается «Не беспокоить» — всплывающие уведомления не попадут на ТВ. Будильники работают.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(checked = quiet, onCheckedChange = { quiet = it; Quiet.setEnabled(ctx, it) })
+@Composable
+fun ActionTile(icon: String, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
+    Card(modifier.pointerInput(title) { detectTapGestures(onTap = { onClick() }) }) {
+        Column(Modifier.padding(14.dp)) {
+            Text(icon, fontSize = 26.sp)
+            Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (quiet && !quietAccess) {
-            OutlinedButton(onClick = {
-                try {
-                    ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                } catch (_: Exception) {
-                }
-            }) { Text("Разрешить «Не беспокоить» для PultTV Пульт") }
-        }
+    }
+}
 
-        Text(
-            "Совет (Android 14+): в окне «Начать трансляцию» выберите «Одно приложение» и откройте фильм — " +
-                "на ТВ попадёт только он, без уведомлений и других приложений.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            "Показ экрана работает, пока приложение открыто на телефоне — так устроен Android. " +
-                "Чтобы фильм шёл на ТВ, а телефоном можно было пользоваться: файл с телефона — вкладка «Кино»; " +
-                "YouTube — «Поделиться» → PultTV Пульт (откроется в YouTube на ТВ).",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        HorizontalDivider()
-        Text("Фото на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        OutlinedButton(onClick = { photos.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("🖼 Выбрать фото и показать на ТВ")
+/** One choice of several (compact). */
+@Composable
+fun Choices(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (key, label) ->
+            val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            if (key == selected) Button(onClick = { onPick(key) }, contentPadding = pad) { Text(label, fontSize = 13.sp, maxLines = 1) }
+            else OutlinedButton(onClick = { onPick(key) }, contentPadding = pad) { Text(label, fontSize = 13.sp, maxLines = 1) }
         }
-        Text(
-            "Можно выбрать несколько — листайте их стрелками ◀ ▶ на пульте.",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    }
+}
+
+@Composable
+fun ScreenSettings(scope: kotlinx.coroutines.CoroutineScope) {
+    val ctx = LocalContext.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val prefs = ctx.getSharedPreferences("pult", 0)
+
+    Text("Качество", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    var quality by remember { mutableStateOf(prefs.getString("mirrorQuality", "max") ?: "max") }
+    Choices(listOf("normal" to "Обычное", "high" to "Высокое", "max" to "Максимум"), quality) { m ->
+        quality = m
+        prefs.edit().putString("mirrorQuality", m).apply()
+        if (MirrorService.running) AppState.message = "Новое качество — при следующем запуске показа"
+    }
+    Text(
+        when (quality) {
+            "normal" -> "720p · 30 кадров/с — для слабого Wi-Fi"
+            "high" -> "1080p · 60 кадров/с"
+            else -> "Как на экране телефона · 60 кадров/с · нужен хороший Wi-Fi"
+        },
+        fontSize = 12.sp, color = muted
+    )
+
+    Text("Размер на ТВ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    var mode by remember { mutableStateOf(prefs.getString("mirrorMode", "fit") ?: "fit") }
+    Choices(listOf("fit" to "Вписать", "fill" to "Весь экран", "stretch" to "Растянуть"), mode) { m ->
+        mode = m
+        prefs.edit().putString("mirrorMode", m).apply()
+        scope.tv { it.get("/mirror/mode", mapOf("m" to m)) }
+    }
+
+    OnlyVideoControls()
+
+    var quiet by remember { mutableStateOf(Quiet.enabled(ctx)) }
+    var quietAccess by remember { mutableStateOf(Quiet.hasAccess(ctx)) }
+    LaunchedEffect(AppState.visible) { quietAccess = Quiet.hasAccess(ctx) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Скрывать уведомления", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("«Не беспокоить» на время показа", fontSize = 12.sp, color = muted)
+        }
+        Switch(checked = quiet, onCheckedChange = { quiet = it; Quiet.setEnabled(ctx, it) })
+    }
+    if (quiet && !quietAccess) {
+        OutlinedButton(onClick = {
+            try { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) } catch (_: Exception) {}
+        }) { Text("Разрешить «Не беспокоить»") }
     }
 }
 
@@ -551,12 +560,11 @@ fun OnlyVideoControls() {
         scope.tv { it.get("/mirror/crop", params) }
     }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("🎬 Только видео (без интерфейса телефона)", fontWeight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        run {
+            Text("Только видео", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "ТВ вырезает окно с видео и показывает только его. Включите показ, откройте фильм и подберите рамку — меняется сразу на ТВ. " +
-                    "Если повернуть телефон или открыть видео на весь экран — ТВ сам покажет всё изображение.",
+                "ТВ показывает только окно с видео, без кнопок и текста приложения. Меняется сразу на ТВ.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             val cur = tick.let { if (Crop.height <= 0f) "full" else "custom" }

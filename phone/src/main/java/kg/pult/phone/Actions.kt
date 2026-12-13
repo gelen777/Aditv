@@ -26,7 +26,7 @@ data class Transfer(val title: String, val done: Long, val total: Long)
 
 data class Picked(val uri: Uri, val name: String, val size: Long, val mime: String)
 
-data class AppItem(val label: String, val pkg: String, val files: List<String>, val size: Long)
+data class AppItem(val label: String, val pkg: String, val files: List<String>, val size: Long, val video: Boolean = false)
 
 /** Global UI state (survives screen rotation). */
 object AppState {
@@ -504,6 +504,21 @@ object Actions {
         f.delete()
     }
 
+    private val videoWords = Regex(
+        "(video|player|tv|kino|movie|film|cinema|anime|anim|dorama|drama|serial|series|youtube|newpipe|lampa|rezka|" +
+            "kinopub|filmix|etnomedia|media|stream|netflix|ivi|okko|kion|premier|wink|twitch|rutube|vkvideo|sakura|anix|" +
+            "aninet|anilib|shikimori|crunchyroll|megogo|hdbox|alfabox|kodik|torrserve|кино|фильм|сериал|аниме|дорам|видео|тв|медиа)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Film / series / anime / video apps go to the top of the list. */
+    private fun isVideoApp(ai: ApplicationInfo, label: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 26 && ai.category == ApplicationInfo.CATEGORY_VIDEO) return true
+        val skip = Regex("(wear|galaxy|samsung|bixby|authenticator|binance|wallet|bank|pay|crypto|chatbot|copilot|claude|chat|maps|2gis|store)", RegexOption.IGNORE_CASE)
+        if (skip.containsMatchIn(ai.packageName) || skip.containsMatchIn(label)) return false
+        return videoWords.containsMatchIn(ai.packageName) || videoWords.containsMatchIn(label)
+    }
+
     fun loadApps(c: Context): List<AppItem> {
         val pm = c.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -516,7 +531,8 @@ object Actions {
             .mapNotNull { ai ->
                 val src = ai.sourceDir ?: return@mapNotNull null
                 val files = listOf(src) + (ai.splitSourceDirs?.toList() ?: emptyList())
-                AppItem(ai.loadLabel(pm).toString(), ai.packageName, files, files.sumOf { File(it).length() })
+                val label = ai.loadLabel(pm).toString()
+                AppItem(label, ai.packageName, files, files.sumOf { File(it).length() }, isVideoApp(ai, label))
             }
             .sortedBy { it.label.lowercase() }
     }
