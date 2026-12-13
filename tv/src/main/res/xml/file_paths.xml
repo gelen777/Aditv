@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="received" path="received/" />
+    <files-path name="received_internal" path="received/" />
+</paths>

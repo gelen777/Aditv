@@ -1,0 +1,224 @@
+package kg.pult.tv
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    private val tick = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ServerService.start(this)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Home(tick.intValue)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tick.intValue++
+    }
+
+    private fun openSettings(action: String, withPackage: Boolean = false) {
+        val i = Intent(action)
+        if (withPackage) i.data = Uri.parse("package:$packageName")
+        try {
+            startActivity(i)
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Откройте настройки ТВ вручную", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun open(f: File) {
+        when (Storage.kind(f)) {
+            Storage.Kind.MEDIA -> PlayerActivity.start(this, Uri.fromFile(f).toString(), f.name)
+            Storage.Kind.APK -> Thread {
+                try {
+                    Installer.install(this, listOf(f), deleteAfter = false)
+                } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+            Storage.Kind.OTHER -> Storage.openWithOtherApp(this, f)
+        }
+    }
+
+    @Composable
+    private fun Home(tick: Int) {
+        var files by remember { mutableStateOf(Storage.list(this)) }
+        var accOn by remember { mutableStateOf(false) }
+        var canInstall by remember { mutableStateOf(true) }
+        var ip by remember { mutableStateOf<String?>(null) }
+        val firstFocus = remember { FocusRequester() }
+
+        LaunchedEffect(tick) {
+            while (true) {
+                files = Storage.list(this@MainActivity)
+                accOn = RemoteAccessibilityService.instance != null
+                canInstall = Installer.canInstall(this@MainActivity)
+                ip = TvServer.localIp()
+                delay(3000)
+            }
+        }
+        LaunchedEffect(Unit) {
+            delay(300)
+            try { firstFocus.requestFocus() } catch (_: Exception) {}
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0F172A))
+                .padding(horizontal = 48.dp, vertical = 32.dp)
+        ) {
+            Text("PultTV", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Имя ТВ: ${TvServer.deviceName(this@MainActivity)}    Адрес: ${ip ?: "нет сети"}:${Proto.PORT}",
+                color = Color(0xFFCBD5E1), fontSize = 18.sp
+            )
+            Text(
+                "Телефон и ТВ должны быть в одной Wi-Fi сети.",
+                color = Color(0xFF94A3B8), fontSize = 16.sp
+            )
+            Spacer(Modifier.padding(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                TvButton(
+                    if (accOn) "✓ Управление с телефона включено" else "① Включить управление с телефона",
+                    Modifier.focusRequester(firstFocus),
+                    highlight = !accOn
+                ) { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+
+                if (Build.VERSION.SDK_INT >= 26) {
+                    TvButton(
+                        if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
+                        highlight = !canInstall
+                    ) { openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true) }
+                }
+            }
+            if (!accOn) {
+                Text(
+                    "Настройки → Спец. возможности → PultTV → Включить. Без этого стрелки, OK, Назад и Домой с телефона работать не будут.",
+                    color = Color(0xFFFBBF24), fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            Spacer(Modifier.padding(10.dp))
+            Text("Полученные файлы (${files.size})", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            if (files.isEmpty()) {
+                Text("Пока пусто. Отправьте файлы с телефона.", color = Color(0xFF94A3B8), fontSize = 16.sp)
+            }
+            LazyColumn(Modifier.fillMaxWidth()) {
+                items(files, key = { it.name }) { f ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val label = when (Storage.kind(f)) {
+                            Storage.Kind.MEDIA -> "▶ Смотреть"
+                            Storage.Kind.APK -> "⬇ Установить"
+                            Storage.Kind.OTHER -> "Открыть"
+                        }
+                        TvButton(label) { open(f) }
+                        Spacer(Modifier.width(12.dp))
+                        TvButton("Удалить") {
+                            f.delete()
+                            files = Storage.list(this@MainActivity)
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Text(
+                            "${f.name}  ·  ${humanSize(f.length())}",
+                            color = Color.White, fontSize = 17.sp, maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TvButton(
+        text: String,
+        modifier: Modifier = Modifier,
+        highlight: Boolean = false,
+        onClick: () -> Unit
+    ) {
+        var focused by remember { mutableStateOf(false) }
+        Button(
+            onClick = onClick,
+            modifier = modifier
+                .onFocusChanged { focused = it.isFocused }
+                .border(
+                    width = if (focused) 3.dp else 0.dp,
+                    color = if (focused) Color.White else Color.Transparent,
+                    shape = RoundedCornerShape(24.dp)
+                ),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = when {
+                    focused -> Color(0xFF2563EB)
+                    highlight -> Color(0xFFB45309)
+                    else -> Color(0xFF334155)
+                },
+                contentColor = Color.White
+            )
+        ) { Text(text, fontSize = 16.sp) }
+    }
+}
+
+fun humanSize(b: Long): String = when {
+    b >= 1L shl 30 -> String.format("%.1f ГБ", b / (1L shl 30).toDouble())
+    b >= 1L shl 20 -> String.format("%.1f МБ", b / (1L shl 20).toDouble())
+    b >= 1L shl 10 -> String.format("%.0f КБ", b / (1L shl 10).toDouble())
+    else -> "$b Б"
+}

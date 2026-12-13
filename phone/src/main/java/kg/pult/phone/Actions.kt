@@ -1,0 +1,218 @@
+package kg.pult.phone
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.util.UUID
+
+data class Transfer(val title: String, val done: Long, val total: Long)
+
+data class Picked(val uri: Uri, val name: String, val size: Long, val mime: String)
+
+data class AppItem(val label: String, val pkg: String, val files: List<String>, val size: Long)
+
+/** Global UI state (survives screen rotation). */
+object AppState {
+    var tvs by mutableStateOf(listOf<Tv>())
+    var tv by mutableStateOf<Tv?>(null)
+    var accessibilityOn by mutableStateOf(true)
+    var message by mutableStateOf<String?>(null)
+    var transfer by mutableStateOf<Transfer?>(null)
+    var shared by mutableStateOf<List<Uri>>(emptyList())
+    var tab by mutableIntStateOf(0)
+
+    val client: TvClient? get() = tv?.let { TvClient(it) }
+
+    fun friendly(e: Throwable): String = when (e) {
+        is ConnectException, is SocketTimeoutException, is NoRouteToHostException ->
+            "ТВ не отвечает. Откройте PultTV на телевизоре и проверьте, что оба устройства в одной Wi-Fi сети."
+        else -> e.message ?: "Ошибка связи с ТВ"
+    }
+
+    fun save(c: Context, tv: Tv) {
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit()
+            .putString("name", tv.name).putString("host", tv.host).putInt("port", tv.port).apply()
+    }
+
+    fun load(c: Context): Tv? {
+        val p = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
+        val host = p.getString("host", null) ?: return null
+        return Tv(p.getString("name", host) ?: host, host, p.getInt("port", TV_PORT))
+    }
+
+    fun forget(c: Context) {
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().clear().apply()
+        tv = null
+    }
+}
+
+object Actions {
+
+    fun describe(c: Context, uri: Uri): Picked {
+        var name: String? = null
+        var size = -1L
+        try {
+            c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        val ni = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val si = cur.getColumnIndex(OpenableColumns.SIZE)
+                        if (ni >= 0) name = cur.getString(ni)
+                        if (si >= 0 && !cur.isNull(si)) size = cur.getLong(si)
+                    }
+                }
+        } catch (_: Exception) {
+        }
+        if (size <= 0) {
+            try {
+                c.contentResolver.openAssetFileDescriptor(uri, "r")?.use { size = it.length }
+            } catch (_: Exception) {
+            }
+        }
+        val n = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        val mime = c.contentResolver.getType(uri)
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        return Picked(uri, n, size, mime)
+    }
+
+    fun keepAccess(c: Context, uri: Uri) {
+        try {
+            c.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Streams a video from the phone: the TV plays it directly from the phone. */
+    fun cast(c: Context, client: TvClient, uri: Uri) {
+        val p = describe(c, uri)
+        val server = StreamService.ensureServer(c)
+        val token = server.register(uri, p.mime, p.size)
+        val ip = client.phoneIp()
+        val url = "http://$ip:$STREAM_PORT/v/$token/${Uri.encode(p.name)}"
+        client.get("/play", mapOf("url" to url, "title" to p.name))
+        AppState.tab = 1
+    }
+
+    fun castLink(client: TvClient, link: String) {
+        client.get("/play", mapOf("url" to link.trim(), "title" to link.trim().substringAfterLast('/')))
+    }
+
+    /** Copies files to the TV. */
+    fun sendFiles(c: Context, client: TvClient, uris: List<Uri>) {
+        try {
+            uris.forEachIndexed { idx, uri ->
+                val p = describe(c, uri)
+                if (p.size <= 0) throw IllegalStateException("Не удалось узнать размер файла ${p.name}")
+                val title = if (uris.size > 1) "${p.name} (${idx + 1} из ${uris.size})" else p.name
+                AppState.transfer = Transfer(title, 0, p.size)
+                val input = c.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Не удалось открыть ${p.name}")
+                input.use {
+                    client.upload("/upload", mapOf("name" to p.name), p.size, it) { done ->
+                        AppState.transfer = Transfer(title, done, p.size)
+                    }
+                }
+            }
+            AppState.message = if (uris.size == 1) "Файл отправлен на ТВ" else "Отправлено файлов: ${uris.size}"
+        } finally {
+            AppState.transfer = null
+        }
+    }
+
+    /** Sends an installed app (all of its APK parts) and starts installation on the TV. */
+    fun sendApp(client: TvClient, app: AppItem) {
+        sendApkFiles(client, app.label, app.files.map { File(it) })
+    }
+
+    fun sendApkFile(c: Context, client: TvClient, uri: Uri) {
+        val p = describe(c, uri)
+        val group = UUID.randomUUID().toString()
+        try {
+            AppState.transfer = Transfer(p.name, 0, p.size)
+            val input = c.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Не удалось открыть файл")
+            input.use {
+                client.upload("/apk", mapOf("group" to group, "name" to "part0.apk"), p.size, it) { done ->
+                    AppState.transfer = Transfer(p.name, done, p.size)
+                }
+            }
+            finishInstall(client, group)
+        } finally {
+            AppState.transfer = null
+        }
+    }
+
+    private fun sendApkFiles(client: TvClient, title: String, files: List<File>) {
+        val group = UUID.randomUUID().toString()
+        val total = files.sumOf { it.length() }
+        var before = 0L
+        try {
+            files.forEachIndexed { i, f ->
+                AppState.transfer = Transfer(title, before, total)
+                f.inputStream().use { input ->
+                    client.upload("/apk", mapOf("group" to group, "name" to "part$i.apk"), f.length(), input) { done ->
+                        AppState.transfer = Transfer(title, before + done, total)
+                    }
+                }
+                before += f.length()
+            }
+            finishInstall(client, group)
+        } finally {
+            AppState.transfer = null
+        }
+    }
+
+    private fun finishInstall(client: TvClient, group: String) {
+        val r = client.get("/apk/install", mapOf("group" to group), timeoutMs = 180_000)
+        AppState.message = if (r.optBoolean("canInstall", true)) {
+            "Готово. На ТВ появится окно — нажмите «Установить» (стрелки и OK на пульте)."
+        } else {
+            "На ТВ нужно разрешить установку для PultTV. Откройте окно на ТВ и включите разрешение."
+        }
+        AppState.tab = 0
+    }
+
+    fun loadApps(c: Context): List<AppItem> {
+        val pm = c.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        return pm.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != c.packageName }
+            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 || (it.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 }
+            .mapNotNull { ai ->
+                val src = ai.sourceDir ?: return@mapNotNull null
+                val files = listOf(src) + (ai.splitSourceDirs?.toList() ?: emptyList())
+                AppItem(ai.loadLabel(pm).toString(), ai.packageName, files, files.sumOf { File(it).length() })
+            }
+            .sortedBy { it.label.lowercase() }
+    }
+}
+
+fun humanSize(b: Long): String = when {
+    b >= 1L shl 30 -> String.format("%.1f ГБ", b / (1L shl 30).toDouble())
+    b >= 1L shl 20 -> String.format("%.1f МБ", b / (1L shl 20).toDouble())
+    b >= 1L shl 10 -> String.format("%.0f КБ", b / (1L shl 10).toDouble())
+    b < 0 -> "?"
+    else -> "$b Б"
+}
+
+fun humanTime(ms: Long): String {
+    val s = ms / 1000
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, sec) else String.format("%d:%02d", m, sec)
+}

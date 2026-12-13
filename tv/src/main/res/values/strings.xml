@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PultTV</string>
+    <string name="acc_label">PultTV — управление с телефона</string>
+    <string name="acc_desc">Позволяет телефону с приложением PultTV нажимать кнопки пульта на этом ТВ: стрелки, OK, Назад, Домой и вводить текст.</string>
+</resources>

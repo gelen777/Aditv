@@ -1,0 +1,50 @@
+name: Сборка APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Собрать оба приложения
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Переименовать APK
+        run: |
+          mkdir out
+          cp phone/build/outputs/apk/debug/phone-debug.apk out/PultTV-phone.apk
+          cp tv/build/outputs/apk/debug/tv-debug.apk out/PultTV-tv.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PultTV-apk
+          path: out/*.apk
+
+      - name: Опубликовать в Releases (ссылка для скачивания)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest out/*.apk \
+            --title "PultTV — последняя сборка" \
+            --notes "PultTV-phone.apk — на телефон. PultTV-tv.apk — на телевизор." \
+            --target "${{ github.sha }}"
