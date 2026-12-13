@@ -43,7 +43,16 @@ class MirrorService : Service() {
     companion object {
         private const val TAG = "PultTV-Mirror"
         const val MIRROR_PORT = 8767
-        private const val MAX_SIDE = 1280
+
+        /** Quality presets: max picture side (0 = phone's native resolution), bitrate, frames per second. */
+        data class Quality(val maxSide: Int, val bitrate: Int, val fps: Int)
+
+        fun quality(c: Context): Quality =
+            when (c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("mirrorQuality", "max")) {
+                "normal" -> Quality(1280, 4_000_000, 30)
+                "high" -> Quality(1920, 10_000_000, 60)
+                else -> Quality(0, 20_000_000, 60)
+            }
 
         var running by mutableStateOf(false)
 
@@ -155,13 +164,17 @@ class MirrorService : Service() {
         }
     }
 
-    /** Screen size for the stream: real size, scaled to at most 1280 px, multiple of 16. */
+    /** Picture side limit in use (lowered automatically if the phone's encoder cannot handle more). */
+    private var maxSide = 0
+
+    /** Screen size for the stream: real size (or limited by quality), multiple of 16. */
     private fun targetSize(): Pair<Int, Int> {
         val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val p = Point()
         @Suppress("DEPRECATION")
         d.getRealSize(p)
-        val scale = min(1.0, MAX_SIDE.toDouble() / max(p.x, p.y))
+        val limit = if (maxSide > 0) maxSide else max(p.x, p.y)
+        val scale = min(1.0, limit.toDouble() / max(p.x, p.y))
         fun r(v: Int) = max(16, (v * scale / 16).roundToInt() * 16)
         return r(p.x) to r(p.y)
     }
@@ -197,6 +210,8 @@ class MirrorService : Service() {
         val dpi = resources.displayMetrics.densityDpi
         var vd: VirtualDisplay? = null
         var chunk = ByteArray(1 shl 18)
+        val q = quality(this)
+        maxSide = q.maxSide
         var size = targetSize()
         try {
             while (!stopping) {
@@ -209,14 +224,24 @@ class MirrorService : Service() {
 
                 val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                    setInteger(MediaFormat.KEY_BIT_RATE, q.bitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, q.fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                     // Keep sending frames when the screen does not change (static picture).
                     setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
                 }
                 val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                try {
+                    enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                } catch (e: Exception) {
+                    // Encoder cannot do this size: step down (native → 1920 → 1280) and retry.
+                    enc.release()
+                    val cur = max(w, h)
+                    if (cur <= 1280) throw e
+                    maxSide = if (cur > 1920) 1920 else 1280
+                    size = targetSize()
+                    continue
+                }
                 val surface = enc.createInputSurface()
                 enc.start()
                 val display = vd

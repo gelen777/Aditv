@@ -223,6 +223,29 @@ fun ScreenTab() {
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) { Text("📱 Показать экран телефона на ТВ", fontSize = 17.sp) }
         }
+        // Quality
+        Text("Качество", fontWeight = FontWeight.SemiBold)
+        var quality by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorQuality", "max") ?: "max") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("normal" to "Обычное", "high" to "Высокое", "max" to "Максимум").forEach { (m, label) ->
+                val pick = {
+                    quality = m
+                    ctx.getSharedPreferences("pult", 0).edit().putString("mirrorQuality", m).apply()
+                    if (MirrorService.running) AppState.message = "Новое качество — при следующем запуске показа"
+                }
+                if (quality == m) Button(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
+                else OutlinedButton(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
+            }
+        }
+        Text(
+            when (quality) {
+                "normal" -> "720p, 30 кадров/с — для слабого Wi-Fi."
+                "high" -> "1080p, 60 кадров/с."
+                else -> "Родное разрешение экрана телефона, 60 кадров/с, 20 Мбит/с. Нужен хороший Wi-Fi (лучше 5 ГГц)."
+            } + " Показ экрана не может быть выше разрешения экрана телефона. 4K-фильм с телефона в настоящем 4K — через вкладку «Кино»: ТВ получает исходный файл без потерь.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         // Picture size on the TV
         Text("Размер картинки на ТВ", fontWeight = FontWeight.SemiBold)
         var mode by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorMode", "fit") ?: "fit") }
