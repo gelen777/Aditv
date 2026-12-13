@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -202,6 +203,48 @@ fun ScreenTab() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Экран телефона на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+        // Floating button over all apps
+        var bubble by remember { mutableStateOf(FloatingButtonService.running) }
+        LaunchedEffect(AppState.visible) {
+            bubble = FloatingButtonService.running
+            // Came back from the permission screen: turn the button on if allowed now.
+            if (ctx.getSharedPreferences("pult", 0).getBoolean("bubbleWanted", false) &&
+                FloatingButtonService.canShow(ctx) && !FloatingButtonService.running
+            ) {
+                FloatingButtonService.start(ctx); bubble = true
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("🫧 Кнопка «📺 На ТВ» поверх всех приложений", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Откройте любое приложение (Etnomedia, Sakura, AnimeOn…), включите фильм и нажмите 📺 — " +
+                                "он пойдёт на ТВ со звуком. ⏹ — остановить. Кнопку можно перетаскивать.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = bubble, onCheckedChange = { on ->
+                        ctx.getSharedPreferences("pult", 0).edit().putBoolean("bubbleWanted", on).apply()
+                        if (!on) {
+                            FloatingButtonService.stop(ctx); bubble = false
+                        } else if (!FloatingButtonService.canShow(ctx)) {
+                            AppState.message = "Разрешите «Поверх других приложений» для PultTV Пульт и вернитесь"
+                            try {
+                                ctx.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                                )
+                            } catch (_: Exception) {
+                            }
+                        } else {
+                            FloatingButtonService.start(ctx); bubble = true
+                        }
+                    })
+                }
+            }
+        }
         if (MirrorService.running) {
             Text("● Идёт показ экрана", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
             Button(onClick = { MirrorService.stop(ctx) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
