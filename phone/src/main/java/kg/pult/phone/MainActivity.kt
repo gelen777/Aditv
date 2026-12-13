@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
 
     /** Another app chose PultTV as its video player: send the video to the TV right away. */
     private fun handleExternalPlayer(i: Intent) {
+        PultLog.add("«Открыть в…»: ${i.data}, тип=${i.type}, поля=${i.extras?.keySet()?.joinToString()}")
         val uri = i.data ?: return
         intent = Intent(this, MainActivity::class.java) // do not replay on rotation
         val c = AppState.client
@@ -338,6 +339,7 @@ fun TvHeader(tv: Tv) {
                 Text(tv.host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             CheckUpdatesButton()
+            CopyLogButton()
             TextButton(onClick = { AppState.forget(ctx) }) { Text("Сменить") }
         }
         if (!AppState.accessibilityOn && !AppState.adbOn) {
@@ -375,6 +377,16 @@ fun TransferBar(t: Transfer) {
 }
 
 // ---------------------------------------------------------------- Updates
+
+/** Copies the phone + TV journal so the user can paste it into the chat with the developer. */
+@Composable
+fun CopyLogButton() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = {
+        scope.launch(Dispatchers.IO) { PultLog.copyAll(ctx.applicationContext) }
+    }) { Text("📋") }
+}
 
 @Composable
 fun CheckUpdatesButton() {

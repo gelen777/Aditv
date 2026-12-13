@@ -34,7 +34,13 @@ object AppState {
     var tv by mutableStateOf<Tv?>(null)
     var accessibilityOn by mutableStateOf(true)
     var adbOn by mutableStateOf(false)
-    var message by mutableStateOf<String?>(null)
+    private var messageState by mutableStateOf<String?>(null)
+    var message: String?
+        get() = messageState
+        set(v) {
+            messageState = v
+            if (v != null) PultLog.add("сообщение: $v")
+        }
     var transfer by mutableStateOf<Transfer?>(null)
     var shared by mutableStateOf<List<Uri>>(emptyList())
     var tab by mutableIntStateOf(0)
@@ -98,7 +104,14 @@ object Actions {
                 (AppState.tvPlayer == "just" && !params["headers"].isNullOrBlank())
             )
         val p = if (needRelay) relayParams(client, params) else params
-        val r = client.get("/play", p + ("player" to AppState.tvPlayer))
+        PultLog.add("отправляю на ТВ: плеер=${AppState.tvPlayer}, через телефон=${p !== params}, адрес=${p["url"]}, тип=${p["mime"]}")
+        val r = try {
+            client.get("/play", p + ("player" to AppState.tvPlayer))
+        } catch (e: Exception) {
+            PultLog.add("ТВ вернул ошибку на /play: ${e.message}")
+            throw e
+        }
+        PultLog.add("ТВ ответил: $r")
         if (r.optBoolean("justMissing")) offerJustPlayer(client)
         else if (r.optString("externalError").isNotBlank() && AppState.tvPlayer != "pultv") {
             AppState.message = "Just Player не принял видео: ${r.optString("externalError")}. " +

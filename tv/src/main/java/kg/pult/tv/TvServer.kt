@@ -102,6 +102,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
         route(session)
     } catch (e: Exception) {
         Log.e(TAG, "Request failed: ${session.uri}", e)
+        TvLog.add("ОШИБКА ${session.uri}: ${e.message ?: e}")
         error(Response.Status.INTERNAL_ERROR, e.message ?: e.toString())
     }
 
@@ -121,12 +122,16 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                     .put("adb", Adb.ready)
             )
 
+            "/log" -> ok(JSONObject().put("log", TvLog.text()))
+
             "/play" -> {
                 val url = p["url"].orEmpty()
+                TvLog.add("/play плеер=${p["player"]} тип=${p["mime"]} адрес=$url")
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
                 val player = p["player"].orEmpty()
                 val external = player != "" && player != "pultv" &&
                     ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
+                TvLog.add("внешний плеер открыт=$external, Just Player установлен=${ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)}, ошибка=${ExternalPlayer.lastError}")
                 if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")
