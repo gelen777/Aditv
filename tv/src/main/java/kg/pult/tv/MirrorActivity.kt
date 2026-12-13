@@ -43,6 +43,14 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
         @Volatile
         var active: MirrorActivity? = null
 
+        /** Part of the phone picture to show (left, top, right, bottom as 0…1), or null = whole picture. */
+        fun crop(c: Context): FloatArray? {
+            val raw = c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("mirrorCrop", null) ?: return null
+            val v = raw.split(',').mapNotNull { it.toFloatOrNull() }
+            if (v.size != 4 || v[2] <= v[0] || v[3] <= v[1]) return null
+            return v.toFloatArray()
+        }
+
         fun mode(c: Context): String =
             c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("mirrorMode", "fit") ?: "fit"
 
@@ -266,19 +274,37 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
         val fw = if (frame.width > 0) frame.width else resources.displayMetrics.widthPixels
         val fh = if (frame.height > 0) frame.height else resources.displayMetrics.heightPixels
         val lp = surfaceView.layoutParams as FrameLayout.LayoutParams
-        when (mode(this)) {
-            "stretch" -> { lp.width = fw; lp.height = fh }
-            "fill" -> {
-                val scale = maxOf(fw.toFloat() / w, fh.toFloat() / h)
-                lp.width = (w * scale).toInt(); lp.height = (h * scale).toInt()
-            }
-            else -> {
-                val scale = minOf(fw.toFloat() / w, fh.toFloat() / h)
-                lp.width = (w * scale).toInt(); lp.height = (h * scale).toInt()
-            }
+        // "Only video": show just a part of the phone picture (the video area), only while the phone is upright.
+        val crop = crop(this)
+        val useCrop = crop != null && h > w
+        val l = if (useCrop) crop!![0] else 0f
+        val t = if (useCrop) crop!![1] else 0f
+        val r = if (useCrop) crop!![2] else 1f
+        val b = if (useCrop) crop!![3] else 1f
+        val partW = w * (r - l)
+        val partH = h * (b - t)
+        val mode = mode(this)
+        val sx: Float
+        val sy: Float
+        when (mode) {
+            "stretch" -> { sx = fw / partW; sy = fh / partH }
+            "fill" -> { val k = maxOf(fw / partW, fh / partH); sx = k; sy = k }
+            else -> { val k = minOf(fw / partW, fh / partH); sx = k; sy = k }
         }
-        lp.gravity = Gravity.CENTER
+        lp.width = (w * sx).toInt()
+        lp.height = (h * sy).toInt()
+        lp.gravity = Gravity.TOP or Gravity.START
+        // Put the chosen part in the middle of the TV screen; the rest falls outside and is not visible.
+        lp.leftMargin = (fw / 2f - (l + r) / 2f * w * sx).toInt()
+        lp.topMargin = (fh / 2f - (t + b) / 2f * h * sy).toInt()
         surfaceView.layoutParams = lp
+    }
+
+    fun setCrop(c: FloatArray?) {
+        val p = getSharedPreferences("pult", MODE_PRIVATE).edit()
+        if (c == null) p.remove("mirrorCrop") else p.putString("mirrorCrop", c.joinToString(","))
+        p.apply()
+        main.post { if (videoW > 0) fit(videoW, videoH) }
     }
 
     fun setMode(m: String) {

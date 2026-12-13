@@ -144,6 +144,17 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok(JSONObject().put("status", Adb.status))
             }
 
+            "/mirror/crop" -> {
+                val v = listOf("l", "t", "r", "b").map { p[it]?.toFloatOrNull() }
+                val c = if (v.any { it == null }) null else v.map { it!!.coerceIn(0f, 1f) }.toFloatArray()
+                val a = MirrorActivity.active
+                if (a != null) a.setCrop(c)
+                else ctx.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().apply {
+                    if (c == null) remove("mirrorCrop") else putString("mirrorCrop", c.joinToString(","))
+                }.apply()
+                ok()
+            }
+
             "/mirror/mode" -> {
                 val m = p["m"].orEmpty().takeIf { it in setOf("fit", "fill", "stretch") }
                     ?: return error(Response.Status.BAD_REQUEST, "fit | fill | stretch")

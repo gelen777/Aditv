@@ -331,6 +331,9 @@ fun ScreenTab() {
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        // "Only video": the TV shows just the video area of the phone picture
+        OnlyVideoControls()
+
         // Picture size on the TV
         Text("Размер картинки на ТВ", fontWeight = FontWeight.SemiBold)
         var mode by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorMode", "fit") ?: "fit") }
@@ -510,5 +513,78 @@ fun AppsModeSwitch(tvMode: Boolean, onChange: (Boolean) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (tvMode) Button(onClick = {}) { Text("📺 На ТВ") } else OutlinedButton(onClick = { onChange(true) }) { Text("📺 На ТВ") }
         if (!tvMode) Button(onClick = {}) { Text("📲 С телефона") } else OutlinedButton(onClick = { onChange(false) }) { Text("📲 С телефона") }
+    }
+}
+
+
+/** Crop of the phone picture on the TV (normalized 0…1). Saved on the phone and sent to the TV. */
+private object Crop {
+    var top = 0f
+    var height = 0f // 0 = whole screen
+    fun load(c: android.content.Context) {
+        val p = c.getSharedPreferences("pult", 0)
+        top = p.getFloat("cropTop", 0f); height = p.getFloat("cropH", 0f)
+    }
+    fun save(c: android.content.Context) {
+        c.getSharedPreferences("pult", 0).edit().putFloat("cropTop", top).putFloat("cropH", height).apply()
+    }
+}
+
+@Composable
+fun OnlyVideoControls() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    remember { Crop.load(ctx); 0 }
+    val dm = ctx.resources.displayMetrics
+    val portraitW = minOf(dm.widthPixels, dm.heightPixels).toFloat()
+    val portraitH = maxOf(dm.widthPixels, dm.heightPixels).toFloat()
+    // Height of a 16:9 video across the full phone width, as a part of the screen height.
+    val video169 = portraitW * 9f / 16f / portraitH
+
+    fun send() {
+        Crop.save(ctx)
+        tick++
+        val params = if (Crop.height <= 0f) mapOf("off" to "1") else mapOf(
+            "l" to "0", "t" to Crop.top.toString(), "r" to "1", "b" to (Crop.top + Crop.height).coerceAtMost(1f).toString()
+        )
+        scope.tv { it.get("/mirror/crop", params) }
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("🎬 Только видео (без интерфейса телефона)", fontWeight = FontWeight.SemiBold)
+            Text(
+                "ТВ вырезает окно с видео и показывает только его. Включите показ, откройте фильм и подберите рамку — меняется сразу на ТВ. " +
+                    "Если повернуть телефон или открыть видео на весь экран — ТВ сам покажет всё изображение.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val cur = tick.let { if (Crop.height <= 0f) "full" else "custom" }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val presets = listOf(
+                    "Весь экран" to (0f to 0f),
+                    "Видео сверху" to (0.035f to video169),
+                    "По центру" to ((1f - video169) / 2f to video169)
+                )
+                presets.forEach { (label, v) ->
+                    val selected = (v.second == 0f && cur == "full") ||
+                        (v.second > 0f && kotlin.math.abs(Crop.top - v.first) < 0.002f && kotlin.math.abs(Crop.height - v.second) < 0.002f)
+                    val click = { Crop.top = v.first; Crop.height = v.second; send() }
+                    if (selected) Button(onClick = click) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                    else OutlinedButton(onClick = click) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                }
+            }
+            if (Crop.height > 0f) {
+                Text("Подстройка рамки:", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { Crop.top = (Crop.top - 0.01f).coerceAtLeast(0f); send() }) { Text("▲ выше") }
+                    OutlinedButton(onClick = { Crop.top = (Crop.top + 0.01f).coerceAtMost(1f - Crop.height); send() }) { Text("▼ ниже") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { Crop.height = (Crop.height + 0.01f).coerceAtMost(1f - Crop.top); send() }) { Text("＋ больше") }
+                    OutlinedButton(onClick = { Crop.height = (Crop.height - 0.01f).coerceAtLeast(0.05f); send() }) { Text("－ меньше") }
+                }
+            }
+        }
     }
 }
