@@ -19,7 +19,7 @@ android {
         versionName = "1.0.$buildNumber"
         buildConfigField(
             "String", "UPDATE_BASE",
-            "\"https://github.com/gelen777/Aditv-releases/releases/download/latest/\""
+            "\"https://github.com/gelen777/Aditv/releases/download/latest/\""
         )
     }
 

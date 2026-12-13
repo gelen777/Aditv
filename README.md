@@ -22,12 +22,7 @@
 
 ## Как работают обновления
 
-При каждом изменении кода GitHub собирает новую версию с номером 1.0.N и кладёт APK и файл `version.json` в публичный репозиторий **gelen777/Aditv-releases**. Код остаётся в приватном Aditv. Приложения сравнивают свою версию с `version.json` и по кнопке скачивают и ставят новую. Android всегда спрашивает подтверждение установки.
-
-Один раз нужно настроить:
-1. Создать на GitHub **публичный** репозиторий `Aditv-releases` и поставить галочку «Add a README file».
-2. GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token. В «Repository access» выбрать Only select repositories → `Aditv-releases`. В «Permissions» указать Contents: **Read and write**. Скопировать токен.
-3. Репозиторий Aditv → Settings → Secrets and variables → Actions → New repository secret. Имя: `RELEASES_TOKEN`, значение: токен.
+При каждом изменении кода GitHub собирает новую версию с номером 1.0.N и публикует APK и `version.json` в Releases репозитория **gelen777/Aditv**. Репозиторий публичный, поэтому приложения скачивают обновление без входа в GitHub. Приложения сравнивают свою версию с `version.json` и по кнопке скачивают и ставят новую. Android всегда спрашивает подтверждение установки.
 
 ## Установка
 
