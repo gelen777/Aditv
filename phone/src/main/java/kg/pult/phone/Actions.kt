@@ -100,6 +100,10 @@ object Actions {
         val p = if (needRelay) relayParams(client, params) else params
         val r = client.get("/play", p + ("player" to AppState.tvPlayer))
         if (r.optBoolean("justMissing")) offerJustPlayer(client)
+        else if (r.optString("externalError").isNotBlank() && AppState.tvPlayer != "pultv") {
+            AppState.message = "Just Player не принял видео: ${r.optString("externalError")}. " +
+                (if (r.optString("player") == "pultv") "Открыл во встроенном плеере." else "ТВ предложил выбрать плеер.")
+        }
         // Watch the TV player: if it cannot open the video — retry through the phone, then explain.
         if (!phoneUrl && url.startsWith("http") && r.optString("player") == "pultv") {
             Thread({ retryViaPhoneIfFails(client, params, alreadyRelayed = p !== params) }, "play-watch").start()

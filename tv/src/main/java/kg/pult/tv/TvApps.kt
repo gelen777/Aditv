@@ -97,6 +97,9 @@ object TvApps {
 object ExternalPlayer {
     const val JUST_PLAYER = "com.brouken.player"
 
+    /** Why the last attempt to open an external player failed (shown on the phone). */
+    @Volatile var lastError: String? = null
+
     fun isInstalled(c: Context, pkg: String): Boolean = try {
         @Suppress("DEPRECATION")
         c.packageManager.getPackageInfo(pkg, 0)
@@ -129,17 +132,29 @@ object ExternalPlayer {
             }
         } catch (_: Exception) {
         }
+        fun chooser(): Boolean = try {
+            val plain = Intent(i).setPackage(null)
+            Ui.start(c, Intent.createChooser(plain, "Чем открыть видео"))
+            true
+        } catch (e: Exception) {
+            lastError = e.message ?: e.toString()
+            false
+        }
+        lastError = null
         return when (player) {
             "just" -> {
                 if (!isInstalled(c, JUST_PLAYER)) return false
-                i.setPackage(JUST_PLAYER)
-                Ui.start(c, i)
-                true
+                try {
+                    i.setPackage(JUST_PLAYER)
+                    Ui.start(c, i)
+                    true
+                } catch (e: Exception) {
+                    // Just Player refused the video: let the TV offer every player it has.
+                    lastError = e.message ?: e.toString()
+                    chooser()
+                }
             }
-            "ask" -> {
-                Ui.start(c, Intent.createChooser(i, "Чем открыть видео"))
-                true
-            }
+            "ask" -> chooser()
             else -> false
         }
     }
