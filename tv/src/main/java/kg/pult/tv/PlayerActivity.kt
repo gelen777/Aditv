@@ -110,6 +110,7 @@ class PlayerActivity : Activity() {
                     }
                     url = items.getOrNull(p.currentMediaItemIndex)?.first ?: url
                     PlayerControl.lastError = ""
+                    if (items.size > 1) SeriesActivity.index = p.currentMediaItemIndex
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && t.isNotBlank()) {
                         Toast.makeText(this@PlayerActivity, "Следующая серия: $t", Toast.LENGTH_LONG).show()
                     }

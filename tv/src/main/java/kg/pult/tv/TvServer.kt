@@ -135,13 +135,29 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 TvLog.add("/play плеер=${p["player"]} тип=${p["mime"]} адрес=$url")
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
                 val player = PlayerPref.effective(ctx, p["player"].orEmpty())
+                val justInstalled = ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)
+                val count = try { org.json.JSONArray(p["list"].orEmpty().ifBlank { "[]" }).length() } catch (e: Exception) { 0 }
+                if (count > 1) {
+                    // A series: one screen on the TV with all episodes, the same player for each one.
+                    val sp = when {
+                        player == "just" && justInstalled -> "just"
+                        player == "ask" -> "ask"
+                        else -> "pultv"
+                    }
+                    SeriesActivity.start(ctx, p["list"].orEmpty(), p["start"]?.toIntOrNull() ?: 0, sp, p["headers"], p["mime"])
+                    TvLog.add("сериал: серий $count, плеер $sp")
+                    return ok(
+                        JSONObject().put("player", sp).put("series", true)
+                            .put("justMissing", player == "just" && !justInstalled)
+                    )
+                }
                 val external = player != "" && player != "pultv" &&
                     ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
-                TvLog.add("внешний плеер открыт=$external, Just Player установлен=${ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)}, ошибка=${ExternalPlayer.lastError}")
+                TvLog.add("внешний плеер открыт=$external, Just Player установлен=$justInstalled, ошибка=${ExternalPlayer.lastError}")
                 if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"], p["list"], p["start"]?.toIntOrNull() ?: 0)
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")
-                        .put("justMissing", player == "just" && !ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
+                        .put("justMissing", player == "just" && !justInstalled)
                         .put("externalError", ExternalPlayer.lastError.orEmpty())
                 )
             }
@@ -236,7 +252,11 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok()
             }
 
-            "/status" -> ok(PlayerControl.status())
+            "/status" -> ok(
+                PlayerControl.status()
+                    .put("seriesIndex", SeriesActivity.index)
+                    .put("seriesCount", if (SeriesActivity.isOpen) SeriesActivity.count else 0)
+            )
 
             "/key" -> key(p["k"].orEmpty())
 

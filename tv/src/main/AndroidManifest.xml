@@ -62,6 +62,12 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
 
         <activity
+            android:name=".SeriesActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <activity
             android:name=".MirrorActivity"
             android:exported="false"
             android:launchMode="singleTask"

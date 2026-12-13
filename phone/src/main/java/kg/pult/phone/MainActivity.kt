@@ -646,6 +646,8 @@ fun CastScreen() {
             status?.let { st ->
                 if (st.optBoolean("active") && st.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
                     Series.current = st.optInt("index", Series.current)
+                } else if (st.optInt("seriesCount") == Series.episodes.size && Series.episodes.size > 1) {
+                    Series.current = st.optInt("seriesIndex", Series.current)
                 }
             }
             // Poll often only while something is playing.
