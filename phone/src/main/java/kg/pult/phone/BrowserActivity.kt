@@ -38,9 +38,11 @@ import kotlin.concurrent.thread
 class BrowserActivity : Activity() {
 
     companion object {
-        fun open(c: Context, url: String?) {
+        /** [auto] = find videos on the page by itself and offer them (instead of just showing the site). */
+        fun open(c: Context, url: String?, auto: Boolean = false) {
             val i = Intent(c, BrowserActivity::class.java)
             if (!url.isNullOrBlank()) i.putExtra("url", url)
+            i.putExtra("auto", auto)
             c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 
@@ -59,6 +61,132 @@ class BrowserActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var castButton: Button
     private val found = CopyOnWriteArrayList<Found>()
+
+    // ---- automatic search ("give me the videos from this link")
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var autoMode = false
+    private var pageUrl: String? = null
+    private val frameQueue = ArrayDeque<String>()
+    private val triedFrames = HashSet<String>()
+    private var presentScheduled = false
+    private var searchStarted = 0L
+    private lateinit var status: android.widget.TextView
+    private val ADS = Regex("(googletagmanager|doubleclick|googlesyndication|facebook|vk\\.com/widget|yandex\\.ru/(metrika|ads)|mc\\.yandex|recaptcha|disqus|telegram)", RegexOption.IGNORE_CASE)
+
+    /** Receives what the page script finds: direct video links and embedded players (iframes). */
+    inner class PageBridge {
+        @android.webkit.JavascriptInterface
+        fun report(json: String) {
+            try {
+                val o = org.json.JSONObject(json)
+                val media = o.optJSONArray("media")
+                val frames = o.optJSONArray("frames")
+                runOnUiThread {
+                    if (media != null) for (k in 0 until media.length()) addCandidate(media.getString(k), web.url)
+                    if (frames != null) for (k in 0 until frames.length()) {
+                        val f = frames.getString(k)
+                        val yt = youtubeWatch(f)
+                        if (yt != null) addCandidate(yt, web.url)
+                        else if (!ADS.containsMatchIn(f) && f !in triedFrames && f !in frameQueue) frameQueue.addLast(f)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun youtubeWatch(u: String): String? {
+        val m = Regex("youtube(?:-nocookie)?\\.com/embed/([\\w-]{6,})").find(u) ?: return null
+        return "https://www.youtube.com/watch?v=" + m.groupValues[1]
+    }
+
+    private fun addCandidate(u: String, referer: String?) {
+        if (!u.startsWith("http") || found.any { it.url == u }) return
+        val isYt = u.contains("youtube.com/watch")
+        if (!isYt && (!MEDIA.containsMatchIn(u) || SKIP.containsMatchIn(u))) return
+        found.add(Found(u, referer, null))
+        showCast()
+        if (autoMode) schedulePresent()
+    }
+
+    /** Script run inside the page: collects videos, presses "play", lists player iframes. */
+    private val scanJs = """
+        (function(){
+          var out=[], fr=[];
+          try{
+            document.querySelectorAll('video,source,audio').forEach(function(v){
+              var s=v.currentSrc||v.src; if(s&&s.indexOf('blob:')!==0) out.push(s);
+              try{v.muted=true; var p=v.play(); if(p&&p.catch)p.catch(function(){});}catch(e){}
+            });
+            document.querySelectorAll('meta[property^="og:video"]').forEach(function(m){ if(m.content) out.push(m.content); });
+            var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
+            var re=/https?:\/\/[^"'\s<>]+?\.(m3u8|mp4|mpd)[^"'\s<>]*/gi, r;
+            while((r=re.exec(html))&&out.length<60) out.push(r[0].replace(/&amp;/g,'&'));
+            document.querySelectorAll('iframe').forEach(function(f){ var s=f.src||f.getAttribute('data-src'); if(s&&s.indexOf('http')===0) fr.push(s); });
+            ['.vjs-big-play-button','.plyr__control--overlaid','.jw-icon-display','.fp-play','button[aria-label*="lay"]','button[class*="play"]','div[class*="play-button"]'].forEach(function(sel){
+              var b=document.querySelector(sel); if(b&&b.tagName!=='A') try{b.click();}catch(e){}
+            });
+          }catch(e){}
+          PultJs.report(JSON.stringify({media:out,frames:fr}));
+        })();
+    """.trimIndent()
+
+    private fun scan() {
+        if (!autoMode) return
+        web.evaluateJavascript(scanJs, null)
+    }
+
+    private fun schedulePresent() {
+        if (presentScheduled) return
+        presentScheduled = true
+        status.text = "Нашёл видео, проверяю остальные…"
+        handler.postDelayed({ present() }, 3500)
+    }
+
+    /** Search timeline: scan the page, then open embedded players one by one, then give up. */
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!autoMode || presentScheduled) return
+            val sec = (System.currentTimeMillis() - searchStarted) / 1000
+            scan()
+            if (found.isEmpty() && sec >= 5 && frameQueue.isNotEmpty() && sec % 5 == 0L) {
+                val f = frameQueue.removeFirst()
+                triedFrames.add(f)
+                status.text = "Открываю плеер на странице: " + (Uri.parse(f).host ?: "")
+                web.loadUrl(f, mapOf("Referer" to (pageUrl ?: f)))
+            }
+            if (sec >= 25) { present(); return }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun startAutoSearch() {
+        autoMode = true
+        presentScheduled = false
+        frameQueue.clear()
+        triedFrames.clear()
+        searchStarted = System.currentTimeMillis()
+        status.visibility = View.VISIBLE
+        status.text = "Ищу видео на странице…"
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 2000)
+    }
+
+    private fun present() {
+        if (!autoMode) return
+        autoMode = false
+        handler.removeCallbacks(tick)
+        status.visibility = View.GONE
+        when {
+            found.isEmpty() -> {
+                web.loadUrl(pageUrl ?: return)
+                Toast.makeText(
+                    this, "Видео не нашлось само. Включите его на странице — появится кнопка «▶ На ТВ»", Toast.LENGTH_LONG
+                ).show()
+            }
+            else -> chooseAndCast()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,6 +243,14 @@ class BrowserActivity : Activity() {
                 setMargins(0, 0, (16 * dp).toInt(), (24 * dp).toInt())
             }
         )
+        status = android.widget.TextView(this).apply {
+            setBackgroundColor(Color.parseColor("#CC000000"))
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            visibility = View.GONE
+        }
+        frame.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
@@ -126,6 +262,7 @@ class BrowserActivity : Activity() {
             useWideViewPort = true
             setSupportMultipleWindows(false) // blocks pop-up ads
         }
+        web.addJavascriptInterface(PageBridge(), "PultJs")
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
@@ -139,6 +276,10 @@ class BrowserActivity : Activity() {
                 address.setText(url)
             }
 
+            override fun onPageFinished(view: WebView, url: String) {
+                if (autoMode) { scan(); handler.postDelayed({ scan() }, 1500) }
+            }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
                 if (MEDIA.containsMatchIn(u) && !SKIP.containsMatchIn(u) && found.none { it.url == u }) {
@@ -146,7 +287,10 @@ class BrowserActivity : Activity() {
                     val ref = h["Referer"] ?: h["referer"]
                     val origin = h["Origin"] ?: h["origin"]
                     found.add(Found(u, ref, origin))
-                    runOnUiThread { showCast() }
+                    runOnUiThread {
+                        showCast()
+                        if (autoMode) schedulePresent()
+                    }
                 }
                 return null
             }
@@ -159,6 +303,7 @@ class BrowserActivity : Activity() {
         }
 
         val start = intent.getStringExtra("url")
+        autoMode = intent.getBooleanExtra("auto", false)
         if (start.isNullOrBlank()) {
             val last = getSharedPreferences("pult", MODE_PRIVATE).getString("browserLast", null)
             if (last != null) go(last) else address.requestFocus()
@@ -177,6 +322,8 @@ class BrowserActivity : Activity() {
         }
         found.clear()
         castButton.visibility = View.GONE
+        pageUrl = url
+        if (autoMode) startAutoSearch()
         getSharedPreferences("pult", MODE_PRIVATE).edit().putString("browserLast", url).apply()
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken, 0)
         web.loadUrl(url)
@@ -195,6 +342,7 @@ class BrowserActivity : Activity() {
         val names = list.map { f ->
             val q = Regex("(\\d{3,4})p").find(f.url)?.value ?: ""
             val kind = when {
+                f.url.contains("youtube.com/watch") -> "YouTube"
                 f.url.contains(".m3u8", true) -> "HLS"
                 f.url.contains(".mpd", true) -> "DASH"
                 else -> "Видео"
@@ -202,7 +350,7 @@ class BrowserActivity : Activity() {
             "$kind $q · " + (Uri.parse(f.url).host ?: "") + "\n" + f.url.takeLast(60)
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Какое видео показать на ТВ?")
+            .setTitle("Найдено видео: ${list.size}. Какое показать на ТВ?")
             .setItems(names) { _, i -> cast(list[i]) }
             .show()
     }
@@ -211,6 +359,14 @@ class BrowserActivity : Activity() {
         val c = AppState.client
         if (c == null) {
             Toast.makeText(this, "Сначала подключите телевизор в PultTV", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (f.url.contains("youtube.com/watch")) {
+            thread {
+                try { Actions.openLink(c, f.url) } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, AppState.friendly(e), Toast.LENGTH_LONG).show() }
+                }
+            }
             return
         }
         val headers = LinkedHashMap<String, String>()
@@ -247,6 +403,7 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         web.destroy()
         super.onDestroy()
     }

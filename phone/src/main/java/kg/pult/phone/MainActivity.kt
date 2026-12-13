@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 // Any other site: open in PultTV browser, it finds the video and sends it to the TV.
-                BrowserActivity.open(this, link)
+                BrowserActivity.open(this, link, auto = true)
             }
         }
     }
@@ -684,11 +684,20 @@ fun CastScreen() {
             modifier = Modifier.fillMaxWidth(), label = { Text("https://…") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
         )
-        OutlinedButton(enabled = link.startsWith("http"), onClick = { val l = link; scope.tv { Actions.openLink(it, l) } }) {
-            Text("Открыть на ТВ")
+        OutlinedButton(enabled = link.startsWith("http"), onClick = {
+            val l = link.trim()
+            val host = Uri.parse(l).host.orEmpty()
+            if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(l)) {
+                scope.tv { Actions.openLink(it, l) }
+            } else {
+                // A page: find the videos on it and let me choose.
+                BrowserActivity.open(ctx, l, auto = true)
+            }
+        }) {
+            Text("Найти видео и показать на ТВ")
         }
         Text(
-            "Ссылки YouTube откроются в приложении YouTube на ТВ, сайты — в браузере ТВ. Ещё проще: в YouTube на телефоне «Поделиться» → PultTV Пульт.",
+            "Ссылка на страницу с фильмом/серией — PultTV сам найдёт видео на ней (и в плеерах вроде Kodik) и покажет список, если их несколько. YouTube откроется в YouTube на ТВ. Из любого приложения или браузера: «Поделиться» → PultTV Пульт.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
