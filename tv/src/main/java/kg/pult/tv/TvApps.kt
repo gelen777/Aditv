@@ -134,8 +134,15 @@ object ExternalPlayer {
         }
         fun chooser(): Boolean = try {
             val plain = Intent(i).setPackage(null)
-            Ui.start(c, Intent.createChooser(plain, "Чем открыть видео"))
-            true
+            @Suppress("DEPRECATION")
+            val any = c.packageManager.queryIntentActivities(plain, 0).any { it.activityInfo.packageName != c.packageName }
+            if (!any) {
+                lastError = "на ТВ нет приложений, умеющих проигрывать видео"
+                false
+            } else {
+                Ui.start(c, Intent.createChooser(plain, "Чем открыть видео"))
+                true
+            }
         } catch (e: Exception) {
             lastError = e.message ?: e.toString()
             false
@@ -143,7 +150,11 @@ object ExternalPlayer {
         lastError = null
         return when (player) {
             "just" -> {
-                if (!isInstalled(c, JUST_PLAYER)) return false
+                if (!isInstalled(c, JUST_PLAYER)) {
+                    // No Just Player on the TV: offer the other players instead of silently using PultTV's own.
+                    lastError = "Just Player не установлен на ТВ"
+                    return chooser()
+                }
                 try {
                     i.setPackage(JUST_PLAYER)
                     Ui.start(c, i)

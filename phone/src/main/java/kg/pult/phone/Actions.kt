@@ -113,7 +113,7 @@ object Actions {
         }
         PultLog.add("ТВ ответил: $r")
         if (r.optBoolean("justMissing")) offerJustPlayer(client)
-        else if (r.optString("externalError").isNotBlank() && AppState.tvPlayer != "pultv") {
+        if (!r.optBoolean("justMissing") && r.optString("externalError").isNotBlank() && AppState.tvPlayer != "pultv") {
             AppState.message = "Just Player не принял видео: ${r.optString("externalError")}. " +
                 (if (r.optString("player") == "pultv") "Открыл во встроенном плеере." else "ТВ предложил выбрать плеер.")
         }

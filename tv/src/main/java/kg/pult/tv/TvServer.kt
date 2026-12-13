@@ -135,7 +135,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")
-                        .put("justMissing", player == "just" && !external && !ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
+                        .put("justMissing", player == "just" && !ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
                         .put("externalError", ExternalPlayer.lastError.orEmpty())
                 )
             }
