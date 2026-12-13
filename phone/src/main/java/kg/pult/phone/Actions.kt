@@ -42,6 +42,8 @@ object AppState {
     /** True only while the app is on screen: no polling of the TV in the background. */
     var visible by mutableStateOf(false)
     var touchpad by mutableStateOf(false)
+    /** Player on the TV: "just" (Just Player), "pultv" (built-in), "ask" (choose on the TV). */
+    var tvPlayer by mutableStateOf("just")
     val tvIcons = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
 
     val client: TvClient? get() = tv?.let { TvClient(it) }
@@ -57,8 +59,14 @@ object AppState {
             .putString("name", tv.name).putString("host", tv.host).putInt("port", tv.port).apply()
     }
 
+    fun setPlayer(c: Context, v: String) {
+        tvPlayer = v
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putString("tvPlayer", v).apply()
+    }
+
     fun load(c: Context): Tv? {
         val p = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
+        tvPlayer = p.getString("tvPlayer", "just") ?: "just"
         val host = p.getString("host", null) ?: return null
         return Tv(p.getString("name", host) ?: host, host, p.getInt("port", TV_PORT))
     }
@@ -71,6 +79,14 @@ object AppState {
 
 object Actions {
     private val main = Handler(Looper.getMainLooper())
+
+    /** Sends a video to the TV with the chosen player and reports what happened. */
+    private fun play(client: TvClient, params: Map<String, String>) {
+        val r = client.get("/play", params + ("player" to AppState.tvPlayer))
+        if (r.optBoolean("justMissing")) {
+            AppState.message = "На ТВ нет Just Player — открыл во встроенном плеере. Установите Just Player на ТВ (вкладка «Прилож.»)."
+        }
+    }
 
     fun describe(c: Context, uri: Uri): Picked {
         var name: String? = null
@@ -114,7 +130,7 @@ object Actions {
         val token = server.register(uri, p.mime, p.size)
         val ip = client.phoneIp()
         val url = "http://$ip:$STREAM_PORT/v/$token/${Uri.encode(p.name)}"
-        client.get("/play", mapOf("url" to url, "title" to p.name))
+        play(client, mapOf("url" to url, "title" to p.name))
         AppState.tab = 2
     }
 
@@ -163,13 +179,13 @@ object Actions {
         val params = mutableMapOf("url" to url, "title" to name)
         if (!mime.isNullOrBlank()) params["mime"] = mime
         if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
-        client.get("/play", params)
+        play(client, params)
         AppState.tab = 2
         AppState.message = "▶ «$name» — на ТВ"
     }
 
     fun castLink(client: TvClient, link: String) {
-        client.get("/play", mapOf("url" to link.trim(), "title" to link.trim().substringAfterLast('/')))
+        play(client, mapOf("url" to link.trim(), "title" to link.trim().substringAfterLast('/')))
     }
 
     /** Copies files to the TV. */

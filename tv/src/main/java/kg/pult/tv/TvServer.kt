@@ -109,6 +109,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
         return when (s.uri) {
             "/info" -> ok(
                 JSONObject()
+                    .put("justPlayer", ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
                     .put("app", "PultTV")
                     .put("version", 1)
                     .put("versionCode", BuildConfig.VERSION_CODE)
@@ -120,8 +121,14 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             "/play" -> {
                 val url = p["url"].orEmpty()
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
-                PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
-                ok()
+                val player = p["player"].orEmpty()
+                val external = player != "" && player != "pultv" &&
+                    ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
+                if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
+                ok(
+                    JSONObject().put("player", if (external) player else "pultv")
+                        .put("justMissing", player == "just" && !external)
+                )
             }
 
             "/mirror/start" -> {

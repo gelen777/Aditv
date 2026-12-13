@@ -587,6 +587,19 @@ fun CastScreen() {
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        // Which player opens the video on the TV
+        Text("Плеер на ТВ", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("just" to "Just Player", "pultv" to "PultTV", "ask" to "Выбрать на ТВ").forEach { (m, label) ->
+                if (AppState.tvPlayer == m) Button(onClick = {}) { Text(label, fontSize = 13.sp, maxLines = 1) }
+                else OutlinedButton(onClick = { AppState.setPlayer(ctx, m) }) { Text(label, fontSize = 13.sp, maxLines = 1) }
+            }
+        }
+        Text(
+            "Ползунок и перемотка ниже работают со встроенным плеером. В Just Player управляйте кнопками ⏯ ⏪ ⏩ на вкладке «Пульт».",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         val st = status
         if (st != null && st.optBoolean("active")) {
             Card(Modifier.fillMaxWidth()) {

@@ -92,3 +92,55 @@ object TvApps {
         am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
     }
 }
+
+/** Opens a video in another player app on the TV (Just Player by default). */
+object ExternalPlayer {
+    const val JUST_PLAYER = "com.brouken.player"
+
+    fun isInstalled(c: Context, pkg: String): Boolean = try {
+        @Suppress("DEPRECATION")
+        c.packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Returns false if the chosen player is not installed (caller falls back to PultTV's player). */
+    fun open(c: Context, player: String, url: String, title: String?, headersJson: String?, mime: String?): Boolean {
+        val type = when {
+            !mime.isNullOrBlank() -> mime
+            url.contains(".m3u8", true) -> "application/x-mpegURL"
+            else -> "video/*"
+        }
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), type)
+        if (!title.isNullOrBlank()) {
+            i.putExtra("title", title)
+            i.putExtra(Intent.EXTRA_TITLE, title)
+        }
+        // Headers in both common formats (MX Player style array and Android Bundle).
+        try {
+            val j = JSONObject(headersJson.orEmpty().ifBlank { "{}" })
+            if (j.length() > 0) {
+                val arr = ArrayList<String>()
+                val b = android.os.Bundle()
+                j.keys().forEach { k -> arr.add(k); arr.add(j.optString(k)); b.putString(k, j.optString(k)) }
+                i.putExtra("headers", arr.toTypedArray())
+                i.putExtra("android.media.intent.extra.HTTP_HEADERS", b)
+            }
+        } catch (_: Exception) {
+        }
+        return when (player) {
+            "just" -> {
+                if (!isInstalled(c, JUST_PLAYER)) return false
+                i.setPackage(JUST_PLAYER)
+                Ui.start(c, i)
+                true
+            }
+            "ask" -> {
+                Ui.start(c, Intent.createChooser(i, "Чем открыть видео"))
+                true
+            }
+            else -> false
+        }
+    }
+}
