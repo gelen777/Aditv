@@ -43,6 +43,9 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
         @Volatile
         var active: MirrorActivity? = null
 
+        fun mode(c: Context): String =
+            c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("mirrorMode", "fit") ?: "fit"
+
         fun start(c: Context) {
             if (active != null) return
             Ui.start(c, Intent(c, MirrorActivity::class.java))
@@ -127,6 +130,10 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         )
         setContentView(frame)
+        @Suppress("DEPRECATION")
+        frame.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         surfaceView.holder.addCallback(this)
         Thread({ receive() }, "mirror").start()
     }
@@ -245,16 +252,38 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** Fits the picture into the TV screen keeping proportions (phone portrait = bars on the sides). */
+    private var videoW = 0
+    private var videoH = 0
+
+    /**
+     * Picture size on the TV:
+     *  fit     — whole picture, black bars where proportions differ;
+     *  fill    — whole TV screen, edges of the picture are cut off;
+     *  stretch — whole TV screen, picture is stretched.
+     */
     private fun fit(w: Int, h: Int) {
+        videoW = w; videoH = h
         val fw = if (frame.width > 0) frame.width else resources.displayMetrics.widthPixels
         val fh = if (frame.height > 0) frame.height else resources.displayMetrics.heightPixels
-        val scale = minOf(fw.toFloat() / w, fh.toFloat() / h)
         val lp = surfaceView.layoutParams as FrameLayout.LayoutParams
-        lp.width = (w * scale).toInt()
-        lp.height = (h * scale).toInt()
+        when (mode(this)) {
+            "stretch" -> { lp.width = fw; lp.height = fh }
+            "fill" -> {
+                val scale = maxOf(fw.toFloat() / w, fh.toFloat() / h)
+                lp.width = (w * scale).toInt(); lp.height = (h * scale).toInt()
+            }
+            else -> {
+                val scale = minOf(fw.toFloat() / w, fh.toFloat() / h)
+                lp.width = (w * scale).toInt(); lp.height = (h * scale).toInt()
+            }
+        }
         lp.gravity = Gravity.CENTER
         surfaceView.layoutParams = lp
+    }
+
+    fun setMode(m: String) {
+        getSharedPreferences("pult", MODE_PRIVATE).edit().putString("mirrorMode", m).apply()
+        main.post { if (videoW > 0) fit(videoW, videoH) }
     }
 
     private fun close() {

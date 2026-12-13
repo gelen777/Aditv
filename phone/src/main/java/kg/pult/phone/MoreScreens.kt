@@ -223,6 +223,26 @@ fun ScreenTab() {
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) { Text("📱 Показать экран телефона на ТВ", fontSize = 17.sp) }
         }
+        // Picture size on the TV
+        Text("Размер картинки на ТВ", fontWeight = FontWeight.SemiBold)
+        var mode by remember { mutableStateOf(ctx.getSharedPreferences("pult", 0).getString("mirrorMode", "fit") ?: "fit") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("fit" to "Вписать", "fill" to "На весь экран", "stretch" to "Растянуть").forEach { (m, label) ->
+                val pick = {
+                    mode = m
+                    ctx.getSharedPreferences("pult", 0).edit().putString("mirrorMode", m).apply()
+                    scope.tv { it.get("/mirror/mode", mapOf("m" to m)) }
+                }
+                if (mode == m) Button(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
+                else OutlinedButton(onClick = pick) { Text(label, fontSize = 13.sp, maxLines = 1) }
+            }
+        }
+        Text(
+            "«На весь экран» — без чёрных полос, края картинки немного обрезаются. «Растянуть» — без обрезки, но картинка вытягивается. " +
+                "Для фильма поверните телефон горизонтально.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         Text(
             "Всё, что на экране телефона, появится на ТВ вместе со звуком (Android 10+). " +
                 "Поверните телефон — картинка на ТВ повернётся. " +

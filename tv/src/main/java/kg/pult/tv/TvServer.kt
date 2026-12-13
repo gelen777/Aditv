@@ -129,6 +129,15 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok()
             }
 
+            "/mirror/mode" -> {
+                val m = p["m"].orEmpty().takeIf { it in setOf("fit", "fill", "stretch") }
+                    ?: return error(Response.Status.BAD_REQUEST, "fit | fill | stretch")
+                val a = MirrorActivity.active
+                if (a != null) a.setMode(m)
+                else ctx.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putString("mirrorMode", m).apply()
+                ok()
+            }
+
             "/mouse" -> {
                 val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
                 svc.mouseMove(p["dx"]?.toFloatOrNull() ?: 0f, p["dy"]?.toFloatOrNull() ?: 0f)
