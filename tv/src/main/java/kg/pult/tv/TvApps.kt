@@ -128,6 +128,42 @@ object PlayerPref {
     }
 }
 
+/** Puts Just Player on the TV straight from its official GitHub releases (no Google Play needed). */
+object JustPlayerInstaller {
+    @Volatile var busy = false
+
+    fun installInBackground(c: Context) {
+        if (busy) return
+        busy = true
+        Thread({
+            try {
+                Installer.lastMessage = "Ищу Just Player…"
+                val j = JSONObject(Updater.text("https://api.github.com/repos/moneytoo/Player/releases/latest"))
+                val assets = j.getJSONArray("assets")
+                val apks = (0 until assets.length()).map { assets.getJSONObject(it) }
+                    .filter { it.optString("name").endsWith(".apk", true) }
+                if (apks.isEmpty()) throw java.io.IOException("в релизе нет APK")
+                val abis = android.os.Build.SUPPORTED_ABIS.toList()
+                val pick = abis.firstNotNullOfOrNull { abi -> apks.firstOrNull { it.optString("name").contains(abi, true) } }
+                    ?: apks.firstOrNull { it.optString("name").contains("universal", true) }
+                    ?: apks.first()
+                val name = pick.optString("name")
+                val f = Updater.downloadUrl(c, pick.getString("browser_download_url"), "JustPlayer.apk") { d, t ->
+                    Installer.lastMessage = if (t > 0) "Скачиваю Just Player: ${d * 100 / t}%" else "Скачиваю Just Player…"
+                }
+                TvLog.add("Just Player скачан: $name")
+                Installer.lastMessage = "Устанавливаю Just Player…"
+                Installer.installFile(c, f)
+            } catch (e: Exception) {
+                Installer.lastMessage = "Не удалось установить Just Player: ${e.message}"
+                TvLog.add(Installer.lastMessage)
+            } finally {
+                busy = false
+            }
+        }, "just-install").start()
+    }
+}
+
 object ExternalPlayer {
     const val JUST_PLAYER = "com.brouken.player"
 

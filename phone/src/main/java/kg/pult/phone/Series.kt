@@ -39,26 +39,52 @@ object Series {
         current = eps.indexOfFirst { it.index == idx }.takeIf { it >= 0 } ?: 0
     }
 
+    /** "Play all" in Lampa / TorrServe hands over a playlist (.m3u) instead of one video. */
+    fun isPlaylist(url: String): Boolean {
+        val path = Uri.parse(url).path.orEmpty().lowercase()
+        return path.startsWith("/playlist") || path.endsWith(".m3u")
+    }
+
+    /** Loads the episodes of a playlist link; returns false if it holds no videos. */
+    fun loadPlaylist(url: String): Boolean {
+        val eps = try { parse(download(url)) } catch (e: Exception) {
+            PultLog.add("плейлист не загрузился: ${e.message}")
+            emptyList()
+        }
+        PultLog.add("плейлист: серий ${eps.size}")
+        if (eps.isEmpty()) return false
+        episodes = eps
+        current = 0
+        return true
+    }
+
     private fun fetchPlaylist(base: Uri, hash: String): List<Episode> {
         val pl = base.buildUpon().path("/playlist").clearQuery().appendQueryParameter("hash", hash).build().toString()
+        return parse(download(pl))
+    }
+
+    private fun download(pl: String): String {
         val c = java.net.URL(pl).openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 5000
         c.readTimeout = 15000
-        val text = try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+        return try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+    }
+
+    private fun parse(text: String): List<Episode> {
         val out = ArrayList<Episode>()
         var title: String? = null
         for (raw in text.lines()) {
             val line = raw.trim()
             if (line.startsWith("#EXTINF")) title = line.substringAfter(',', "").trim()
             else if (line.startsWith("http")) {
-                val i = param(line, "index")?.toIntOrNull()
-                if (i != null) out.add(Episode(title?.takeIf { it.isNotBlank() } ?: "Серия ${i + 1}", line, i))
+                val i = param(line, "index")?.toIntOrNull() ?: out.size
+                out.add(Episode(title?.takeIf { it.isNotBlank() } ?: "Серия ${i + 1}", line, i))
                 title = null
             }
         }
         // Only video files (a torrent can also hold subtitles, covers…).
         val video = out.filter { mediaExt.containsMatchIn(it.title) || mediaExt.containsMatchIn(it.url) }
-        return (if (video.isNotEmpty()) video else out).sortedBy { it.index }
+        return (if (video.isNotEmpty()) video else out).sortedBy { it.index }.distinctBy { it.url }
     }
 
     fun hasNext() = current in 0 until episodes.size - 1

@@ -643,6 +643,11 @@ fun CastScreen() {
         while (true) {
             val c = AppState.client
             if (c != null) status = withContext(Dispatchers.IO) { runCatching { c.get("/status") }.getOrNull() }
+            status?.let { st ->
+                if (st.optBoolean("active") && st.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
+                    Series.current = st.optInt("index", Series.current)
+                }
+            }
             // Poll often only while something is playing.
             delay(if (status?.optBoolean("active") == true) 1000 else 4000)
         }

@@ -56,6 +56,22 @@ object Updater {
         throw error ?: IOException("Не удалось скачать обновление")
     }
 
+    /** Downloads any file (e.g. Just Player) into the installer folder. */
+    fun downloadUrl(c: Context, url: String, fileName: String, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+        val dir = c.getExternalFilesDir("update") ?: File(c.cacheDir, "update")
+        dir.mkdirs()
+        val f = File(dir, fileName)
+        f.delete()
+        downloadFrom(url, f, false, progress)
+        return f
+    }
+
+    /** Reads a small text/JSON page. */
+    fun text(url: String): String {
+        val c = open(url)
+        return try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+    }
+
     /** Downloads one URL; gives up early (to try the next mirror) if it is slower than ~100 KB/s. */
     private fun downloadFrom(url: String, f: File, canGiveUp: Boolean, progress: (Long, Long) -> Unit) {
         val conn = open(url)
@@ -92,6 +108,7 @@ object Updater {
         c.instanceFollowRedirects = true
         c.connectTimeout = 8_000
         c.readTimeout = 20_000
+        c.setRequestProperty("User-Agent", "PultTV")
         val code = c.responseCode
         if (code == 404) {
             c.disconnect()

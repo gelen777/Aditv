@@ -27,12 +27,17 @@ import java.util.concurrent.TimeUnit
 class PlayerActivity : Activity() {
 
     companion object {
-        fun start(c: Context, url: String, title: String?, headers: String? = null, mime: String? = null) {
+        fun start(
+            c: Context, url: String, title: String?, headers: String? = null, mime: String? = null,
+            list: String? = null, start: Int = 0
+        ) {
             val i = Intent(c, PlayerActivity::class.java)
                 .putExtra("url", url)
                 .putExtra("title", title ?: "")
                 .putExtra("headers", headers ?: "")
                 .putExtra("mime", mime ?: "")
+                .putExtra("list", list ?: "")
+                .putExtra("start", start)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             Ui.start(c, i)
         }
@@ -44,6 +49,9 @@ class PlayerActivity : Activity() {
     private var title: String = ""
     private var headers: Map<String, String> = emptyMap()
     private var mime: String = ""
+    /** Episodes (url to title): the player goes to the next one by itself. */
+    private var items: List<Pair<String, String>> = emptyList()
+    private var resumeIndex = 0
     private var resumePosition = 0L
     private var resumePlaying = true
 
@@ -72,6 +80,12 @@ class PlayerActivity : Activity() {
             val j = org.json.JSONObject(i.getStringExtra("headers").orEmpty().ifBlank { "{}" })
             j.keys().asSequence().associateWith { j.optString(it) }
         } catch (e: Exception) { emptyMap() }
+        items = try {
+            val a = org.json.JSONArray(i.getStringExtra("list").orEmpty().ifBlank { "[]" })
+            (0 until a.length()).map { a.getJSONObject(it) }.map { it.getString("u") to it.optString("t") }
+        } catch (e: Exception) { emptyList() }
+        if (items.isEmpty()) items = listOf(u to title)
+        resumeIndex = i.getIntExtra("start", 0).coerceIn(0, items.size - 1)
         resumePosition = 0L
         resumePlaying = true
     }
@@ -88,6 +102,19 @@ class PlayerActivity : Activity() {
                 .setLoadControl(loadControl)
                 .build()
             p.addListener(object : Player.Listener {
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val t = items.getOrNull(p.currentMediaItemIndex)?.second.orEmpty()
+                    if (t.isNotBlank()) {
+                        PlayerControl.title = t
+                        title = t
+                    }
+                    url = items.getOrNull(p.currentMediaItemIndex)?.first ?: url
+                    PlayerControl.lastError = ""
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && t.isNotBlank()) {
+                        Toast.makeText(this@PlayerActivity, "Следующая серия: $t", Toast.LENGTH_LONG).show()
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     // Find the real reason: HTTP code and server, SSL, connection…
                     var c: Throwable? = error
@@ -135,18 +162,10 @@ class PlayerActivity : Activity() {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun load(p: ExoPlayer) {
-        val u = url ?: return
-        PlayerControl.title = title
+        if (url == null) return
+        val start = resumeIndex.coerceIn(0, items.size - 1)
+        PlayerControl.title = items[start].second.ifBlank { title }
         PlayerControl.lastError = ""
-        val builder = MediaItem.Builder()
-            .setUri(u)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-        // Stream type hint from the app (links to HLS/DASH often have no file extension).
-        when {
-            mime.contains("mpegurl", true) || u.contains(".m3u8", true) -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            mime.contains("dash", true) || u.contains(".mpd", true) -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
-        }
-        val item = builder.build()
         // Some sites need the same headers the app used (User-Agent, Referer, Cookie).
         val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
             ?: "Mozilla/5.0 (Linux; Android) PultTV"
@@ -154,10 +173,22 @@ class PlayerActivity : Activity() {
             .setUserAgent(ua)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+            // Torrent streams can wait a long time for peers before the first bytes.
+            .setReadTimeoutMs(60_000)
             .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", true) })
-        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)).createMediaSource(item)
-        p.setMediaSource(source, resumePosition)
+        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+        val sources = items.map { (u, t) ->
+            val builder = MediaItem.Builder()
+                .setUri(u)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(t.ifBlank { title }).build())
+            // Stream type hint from the app (links to HLS/DASH often have no file extension).
+            when {
+                mime.contains("mpegurl", true) || u.contains(".m3u8", true) -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                mime.contains("dash", true) || u.contains(".mpd", true) -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            }
+            factory.createMediaSource(builder.build())
+        }
+        p.setMediaSources(sources, start, resumePosition)
         p.prepare()
         p.playWhenReady = resumePlaying
     }
@@ -175,6 +206,7 @@ class PlayerActivity : Activity() {
     override fun onStop() {
         super.onStop()
         player?.let {
+            resumeIndex = it.currentMediaItemIndex
             resumePosition = it.currentPosition
             resumePlaying = it.playWhenReady
             PlayerControl.detach(it)
@@ -222,6 +254,9 @@ object PlayerControl {
                 "fwd" -> p.seekTo(p.currentPosition + (ms ?: 10_000))
                 "rew" -> p.seekTo((p.currentPosition - (ms ?: 10_000)).coerceAtLeast(0))
                 "controls" -> view?.showController()
+                "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+                "prev" -> if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
+                "item" -> if (ms != null && ms in 0 until p.mediaItemCount) p.seekTo(ms.toInt(), 0)
             }
         }
     }
@@ -238,6 +273,8 @@ object PlayerControl {
                     .put("duration", if (it.duration == C.TIME_UNSET) 0 else it.duration)
                     .put("title", title)
                     .put("error", lastError)
+                    .put("index", it.currentMediaItemIndex)
+                    .put("count", it.mediaItemCount)
             }
             latch.countDown()
         }

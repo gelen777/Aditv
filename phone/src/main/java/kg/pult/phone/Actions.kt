@@ -131,7 +131,9 @@ object Actions {
             c?.packageManager?.getApplicationInfo("com.brouken.player", 0)
         } catch (e: Exception) { null }
         if (c == null || ai == null) {
-            AppState.message = "На ТВ нет Just Player — открыл во встроенном плеере. Установите Just Player на ТВ из Google Play."
+            // The phone has no Just Player either: the TV downloads it itself from the official site.
+            try { client.get("/installjust") } catch (_: Exception) {}
+            AppState.message = "На ТВ нет Just Player — сейчас ТВ сам скачивает и ставит его. Пока видео открыто в другом плеере."
             return
         }
         AppState.message = "На ТВ нет Just Player — сейчас открыл во встроенном плеере и устанавливаю Just Player на ТВ с телефона…"
@@ -304,8 +306,25 @@ object Actions {
         val url = uri.toString()
         val name = title?.takeIf { it.isNotBlank() }
             ?: Uri.decode(uri.lastPathSegment ?: "").ifBlank { "Видео" }
-        // A series from a torrent: remember all its episodes for "next episode".
-        Thread({ try { Series.remember(url) } catch (_: Exception) {} }, "series").start()
+        // "Play all": a playlist of episodes → all of them go to the TV, the next one starts by itself.
+        if (Series.isPlaylist(url) && !url.contains(".m3u8", true)) {
+            if (!Series.loadPlaylist(url)) {
+                AppState.message = "В плейлисте нет видео"
+                return
+            }
+            playSeries(client, 0)
+            AppState.tab = 2
+            return
+        }
+        // One episode of a torrent: load the whole season so the next episode follows automatically.
+        if (Series.isTorrentStream(url)) {
+            Series.remember(url)
+            if (Series.episodes.size > 1) {
+                playSeries(client, Series.current)
+                AppState.tab = 2
+                return
+            }
+        }
         val params = mutableMapOf("url" to url, "title" to name)
         if (!mime.isNullOrBlank()) params["mime"] = mime
         if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
@@ -314,13 +333,36 @@ object Actions {
         AppState.message = "▶ «$name» — на ТВ"
     }
 
-    /** Starts another episode of the current torrent series on the TV (the player on the TV is replaced). */
-    fun playEpisode(client: TvClient, pos: Int) {
-        val ep = Series.episodes.getOrNull(pos) ?: return
+    /** Address the TV can open: torrent servers on the phone (127.0.0.1) go through the phone. */
+    private fun forTv(client: TvClient, url: String): String =
+        if (isPhoneLocal(url)) relayParams(client, mapOf("url" to url))["url"] ?: url else url
+
+    /**
+     * Sends the whole series to the TV starting at [pos]. PultTV's player then moves to the next
+     * episode by itself; Just Player gets only the chosen episode (it cannot take a list).
+     */
+    fun playSeries(client: TvClient, pos: Int) {
+        val eps = Series.episodes
+        val ep = eps.getOrNull(pos) ?: return
         Series.current = pos
-        PultLog.add("серия «${ep.title}» (index=${ep.index})")
-        play(client, mapOf("url" to ep.url, "title" to ep.title))
+        val list = org.json.JSONArray()
+        val urls = eps.map { forTv(client, it.url) }
+        eps.forEachIndexed { n, e -> list.put(org.json.JSONObject().put("u", urls[n]).put("t", e.title)) }
+        PultLog.add("сериал на ТВ: серий ${eps.size}, начинаю с ${pos + 1} «${ep.title}»")
+        play(client, mapOf("url" to urls[pos], "title" to ep.title, "list" to list.toString(), "start" to pos.toString()))
         AppState.message = "▶ ${ep.title}"
+    }
+
+    /** Another episode: if PultTV's player already has the series, just jump inside it. */
+    fun playEpisode(client: TvClient, pos: Int) {
+        val st = try { client.get("/status") } catch (e: Exception) { null }
+        if (st != null && st.optBoolean("active") && st.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
+            Series.current = pos
+            client.get("/cmd", mapOf("c" to "item", "ms" to pos.toString()))
+            AppState.message = "▶ ${Series.episodes[pos].title}"
+            return
+        }
+        playSeries(client, pos)
     }
 
     fun castLink(client: TvClient, link: String) {

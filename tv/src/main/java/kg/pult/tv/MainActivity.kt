@@ -203,6 +203,11 @@ class MainActivity : ComponentActivity() {
                 TvButton("Плеер для видео: ${PlayerPref.label(playerMode)}") {
                     playerMode = PlayerPref.cycle(this@MainActivity)
                 }
+                if (!ExternalPlayer.isInstalled(this@MainActivity, ExternalPlayer.JUST_PLAYER)) {
+                    TvButton("⬇ Установить Just Player") {
+                        JustPlayerInstaller.installInBackground(this@MainActivity)
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
                 TvButton(

@@ -122,6 +122,12 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                     .put("adb", Adb.ready)
             )
 
+            "/installjust" -> {
+                if (ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)) return ok(JSONObject().put("installed", true))
+                JustPlayerInstaller.installInBackground(ctx)
+                ok(JSONObject().put("seq", Installer.seq))
+            }
+
             "/log" -> ok(JSONObject().put("log", TvLog.text()))
 
             "/play" -> {
@@ -132,7 +138,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 val external = player != "" && player != "pultv" &&
                     ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
                 TvLog.add("внешний плеер открыт=$external, Just Player установлен=${ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)}, ошибка=${ExternalPlayer.lastError}")
-                if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"])
+                if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"], p["list"], p["start"]?.toIntOrNull() ?: 0)
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")
                         .put("justMissing", player == "just" && !ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
@@ -374,7 +380,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             "stop" to KeyEvent.KEYCODE_MEDIA_STOP
         )
         media[k]?.let { code ->
-            if (PlayerControl.isActive && k != "next" && k != "prev") {
+            if (PlayerControl.isActive) {
                 PlayerControl.command(k, null)
             } else {
                 TvApps.mediaKey(ctx, code)
