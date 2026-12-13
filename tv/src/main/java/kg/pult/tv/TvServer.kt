@@ -373,6 +373,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
         }
         if (code > 0 && Adb.key(code)) return ok()
         Adb.ensure(ctx)
+        Adb.fixAccessibility(ctx)
         val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
         return if (svc.key(k)) ok() else ok(JSONObject().put("ok", false))
     }

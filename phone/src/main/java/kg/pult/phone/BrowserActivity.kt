@@ -208,6 +208,26 @@ class BrowserActivity : Activity() {
         handler.postDelayed(tick, 2000)
     }
 
+    private val messages = object : Runnable {
+        override fun run() {
+            AppState.message?.let {
+                AppState.message = null
+                Toast.makeText(this@BrowserActivity, it, Toast.LENGTH_LONG).show()
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.post(messages)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(messages)
+        super.onPause()
+    }
+
     private fun endAuto() {
         autoMode = false
         presentScheduled = false

@@ -324,6 +324,7 @@ fun TvHeader(tv: Tv) {
             val info = withContext(Dispatchers.IO) { runCatching { TvClient(tv).get("/info") }.getOrNull() }
             if (info != null) {
                 AppState.accessibilityOn = info.optBoolean("accessibility", true)
+                AppState.adbOn = info.optBoolean("adb", false)
                 AppState.tvVersion = info.optInt("versionCode", 0)
                 AppState.tvSdk = info.optInt("sdk", 0)
             }
@@ -339,10 +340,26 @@ fun TvHeader(tv: Tv) {
             CheckUpdatesButton()
             TextButton(onClick = { AppState.forget(ctx) }) { Text("Сменить") }
         }
-        if (!AppState.accessibilityOn) {
+        if (!AppState.accessibilityOn && !AppState.adbOn) {
+            var help by remember { mutableStateOf(false) }
             Text(
-                "На ТВ не включена служба PultTV (Настройки → Спец. возможности). Без неё не работают стрелки, OK, Назад и Домой.",
-                color = MaterialTheme.colorScheme.error, fontSize = 13.sp
+                "⚠ ТВ сейчас не принимает кнопки пульта (стрелки, OK, Назад, Домой). Нажмите, чтобы узнать, как включить.",
+                color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+                modifier = Modifier.clickable { help = true }
+            )
+            if (help) AlertDialog(
+                onDismissRequest = { help = false },
+                title = { Text("Как включить кнопки пульта") },
+                text = {
+                    Text(
+                        "Способ 1 (быстро): на ТВ откройте Настройки → Спец. возможности → PultTV → Включить. " +
+                            "На некоторых приставках после обновления PultTV это нужно повторить.\n\n" +
+                            "Способ 2 (навсегда, лучше): «Полный пульт». На ТВ: Настройки → Об устройстве → 7 раз нажмите «Номер сборки» → " +
+                            "Для разработчиков → включите «Отладка по USB» (и «по сети», если есть). Откройте PultTV на ТВ → кнопка ③ → " +
+                            "в окне отметьте «Всегда разрешать» → OK. После этого кнопки работают во всех приложениях и не выключаются после обновлений."
+                    )
+                },
+                confirmButton = { TextButton(onClick = { help = false }) { Text("Понятно") } }
             )
         }
     }

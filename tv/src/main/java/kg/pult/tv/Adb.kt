@@ -118,6 +118,7 @@ object Adb {
                         s.soTimeout = 15_000
                         ready = true
                         status = "Полный пульт включён ✓"
+                        enableAccessibilityLater(c)
                         c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putBoolean("adb", true).apply()
                         return true
                     }
@@ -157,6 +158,26 @@ object Adb {
         Thread({
             try { connect(c, 60_000) } finally { connecting = false }
         }, "adb-connect").start()
+    }
+
+    /** Turns PultTV's accessibility service back on (Android may switch it off after an update). */
+    private fun enableAccessibilityLater(c: Context) {
+        queue.execute {
+            try {
+                if (RemoteAccessibilityService.instance != null) return@execute
+                val me = c.packageName + "/" + RemoteAccessibilityService::class.java.name
+                val cur = shell("settings get secure enabled_accessibility_services").trim()
+                val list = if (cur.isBlank() || cur == "null") me
+                else if (cur.contains(me)) cur else "$cur:$me"
+                shell("settings put secure enabled_accessibility_services $list")
+                shell("settings put secure accessibility_enabled 1")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun fixAccessibility(c: Context) {
+        if (ready && RemoteAccessibilityService.instance == null) enableAccessibilityLater(c)
     }
 
     /** Reconnects automatically if the full remote was set up before. */

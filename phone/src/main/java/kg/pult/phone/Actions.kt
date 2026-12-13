@@ -33,6 +33,7 @@ object AppState {
     var tvs by mutableStateOf(listOf<Tv>())
     var tv by mutableStateOf<Tv?>(null)
     var accessibilityOn by mutableStateOf(true)
+    var adbOn by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
     var transfer by mutableStateOf<Transfer?>(null)
     var shared by mutableStateOf<List<Uri>>(emptyList())
@@ -89,15 +90,43 @@ object Actions {
         val phoneUrl = url.contains(":$STREAM_PORT/")
         if (AppState.tvSdk == 0) AppState.tvSdk = try { client.get("/info").optInt("sdk", 0) } catch (e: Exception) { 0 }
         // Old TVs (Android 7 and older) cannot open many HTTPS sites — go through the phone right away.
-        val p = if (!phoneUrl && url.startsWith("https") && AppState.tvSdk in 1..25) relayParams(client, params) else params
+        // Through the phone when: old TV (HTTPS problems), or Just Player must get a site that needs
+        // special headers (Just Player cannot send Referer/Cookie itself — the phone does it).
+        val needRelay = !phoneUrl && url.startsWith("http") && (
+            (url.startsWith("https") && AppState.tvSdk in 1..25) ||
+                (AppState.tvPlayer == "just" && !params["headers"].isNullOrBlank())
+            )
+        val p = if (needRelay) relayParams(client, params) else params
         val r = client.get("/play", p + ("player" to AppState.tvPlayer))
-        if (r.optBoolean("justMissing")) {
-            AppState.message = "На ТВ нет Just Player — открыл во встроенном плеере. Установите Just Player на ТВ (вкладка «Прилож.»)."
-        }
+        if (r.optBoolean("justMissing")) offerJustPlayer(client)
         // If the TV still cannot open the link itself — retry through the phone automatically.
         if (p === params && !phoneUrl && url.startsWith("http") && r.optString("player") == "pultv") {
             Thread({ retryViaPhoneIfFails(client, params) }, "play-watch").start()
         }
+    }
+
+    /** TV has no Just Player: install it from the phone (if the phone has it), otherwise explain. */
+    private fun offerJustPlayer(client: TvClient) {
+        val c = AppState.appContext
+        val ai = try {
+            @Suppress("DEPRECATION")
+            c?.packageManager?.getApplicationInfo("com.brouken.player", 0)
+        } catch (e: Exception) { null }
+        if (c == null || ai == null) {
+            AppState.message = "На ТВ нет Just Player — открыл во встроенном плеере. Установите Just Player на ТВ из Google Play."
+            return
+        }
+        AppState.message = "На ТВ нет Just Player — сейчас открыл во встроенном плеере и устанавливаю Just Player на ТВ с телефона…"
+        Thread({
+            try {
+                val files = listOf(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())
+                if (sendApkFiles(client, "Just Player", files.map { File(it) })) {
+                    AppState.message = "Just Player установлен на ТВ ✓ Следующие видео откроются в нём."
+                }
+            } catch (e: Exception) {
+                AppState.message = "Не удалось установить Just Player на ТВ: ${AppState.friendly(e)}"
+            }
+        }, "install-just").start()
     }
 
     private fun relayParams(client: TvClient, params: Map<String, String>): Map<String, String> {
