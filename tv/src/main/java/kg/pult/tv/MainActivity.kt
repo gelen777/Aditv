@@ -111,6 +111,8 @@ class MainActivity : ComponentActivity() {
         var ip by remember { mutableStateOf<String?>(null) }
         var updateMsg by remember { mutableStateOf("") }
         var pending by remember { mutableStateOf(false) }
+        var adbStatus by remember { mutableStateOf(Adb.status) }
+        var adbReady by remember { mutableStateOf(Adb.ready) }
         val firstFocus = remember { FocusRequester() }
 
         LaunchedEffect(visible) {
@@ -127,6 +129,8 @@ class MainActivity : ComponentActivity() {
                 }
                 if (Installer.lastMessage.isNotBlank()) updateMsg = Installer.lastMessage
                 pending = Installer.pendingConfirm != null
+                adbStatus = Adb.status
+                adbReady = Adb.ready
                 n++
                 delay(2000)
             }
@@ -193,6 +197,25 @@ class MainActivity : ComponentActivity() {
                         openSettings(Settings.ACTION_SECURITY_SETTINGS)
                     }
                 }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
+                TvButton(
+                    if (adbReady) "✓ Полный пульт включён" else "③ Включить полный пульт (ADB)",
+                    highlight = !adbReady
+                ) { Adb.connectInBackground(this@MainActivity) }
+                if (!adbReady) {
+                    TvButton("Настройки разработчика") {
+                        openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    }
+                }
+            }
+            if (!adbReady) {
+                Text(
+                    "Полный пульт: кнопки с телефона работают во всех приложениях, как родной пульт, а приложения ставятся без окон. " +
+                        "Включите: Настройки → Об устройстве → 7 раз нажмите «Номер сборки» → Для разработчиков → «Отладка по USB» " +
+                        "и «Отладка по сети/ADB» (если есть). Затем нажмите ③ и в окне выберите «Всегда разрешать» → OK.  Статус: $adbStatus",
+                    color = Color(0xFF94A3B8), fontSize = 14.sp
+                )
             }
             if (pending) {
                 TvButton("⚠ Подтвердить установку приложения", Modifier.padding(top = 8.dp), highlight = true) {

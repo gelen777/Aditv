@@ -78,6 +78,7 @@ object Installer {
      * This is the most compatible way on TV boxes (old Android versions included).
      */
     fun installFile(c: Context, apk: File) {
+        if (Adb.ready && installViaAdb(listOf(apk))) return
         listenForInstalls(c)
         seq++
         expectedPkg = try {
@@ -177,7 +178,38 @@ object Installer {
         lastMessage = msg
     }
 
+    /** Silent install through the full remote (ADB): no confirmation window needed. */
+    private fun installViaAdb(apks: List<File>): Boolean {
+        seq++
+        pendingConfirm = null
+        set(State.WORKING, "Устанавливаю…")
+        return try {
+            val started = System.currentTimeMillis()
+            val out = Adb.install(apks.map { it.absolutePath }).trim()
+            val sec = (System.currentTimeMillis() - started) / 1000
+            if (out.contains("Success")) {
+                set(State.DONE, "Приложение установлено ✓ ($sec с)")
+            } else {
+                val reason = when {
+                    out.contains("INCOMPATIBLE") || out.contains("NO_MATCHING_ABIS") -> "не подходит для этого ТВ (другой процессор)"
+                    out.contains("UPDATE_INCOMPATIBLE") || out.contains("SIGNATURE") -> "уже есть версия с другой подписью — удалите старую"
+                    out.contains("INSUFFICIENT_STORAGE") -> "не хватает места"
+                    out.contains("OLDER_SDK") -> "нужна более новая версия Android"
+                    else -> out.take(150)
+                }
+                set(State.ERROR, "Не установлено: $reason")
+            }
+            true
+        } catch (e: Exception) {
+            false // fall back to the normal install window
+        }
+    }
+
     fun install(c: Context, apks: List<File>, deleteAfter: Boolean) {
+        if (Adb.ready && installViaAdb(apks)) {
+            if (deleteAfter) apks.firstOrNull()?.parentFile?.deleteRecursively()
+            return
+        }
         seq++
         pendingConfirm = null
         set(State.WORKING, "Готовлю установку…")

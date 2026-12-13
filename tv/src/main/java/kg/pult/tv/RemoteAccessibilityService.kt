@@ -121,6 +121,8 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun cursorPos(): Pair<Int, Int>? = if (cx < 0) null else cx.toInt() to cy.toInt()
+
     /** Tap (or long press) at the cursor. */
     fun mouseClick(long: Boolean): Boolean {
         if (Build.VERSION.SDK_INT < 24 || cx < 0) return false
@@ -135,8 +137,14 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     /** Scroll the page under the cursor (positive = down). */
     fun mouseScroll(dy: Float): Boolean {
-        if (Build.VERSION.SDK_INT < 24) return false
         val s = screen()
+        if (Adb.ready) {
+            val x = (if (cx < 0) s.x / 2f else cx).toInt()
+            val y0 = (if (cy < 0) s.y / 2f else cy).toInt()
+            val y1 = (y0 - dy).toInt().coerceIn(1, s.y - 2)
+            return Adb.swipe(x, y0, x, y1)
+        }
+        if (Build.VERSION.SDK_INT < 24) return false
         val x = if (cx < 0) s.x / 2f else cx
         val y0 = if (cy < 0) s.y / 2f else cy
         val y1 = (y0 - dy).coerceIn(1f, s.y - 2f)

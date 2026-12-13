@@ -45,6 +45,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 s.start(60_000, false)
                 instance = s
                 Installer.listenForInstalls(app)
+                Adb.ensure(app)
                 registerNsd(app)
             } catch (e: IOException) {
                 Log.e(TAG, "Server start failed", e)
@@ -116,6 +117,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                     .put("versionName", BuildConfig.VERSION_NAME)
                     .put("name", deviceName(ctx))
                     .put("accessibility", RemoteAccessibilityService.instance != null)
+                    .put("adb", Adb.ready)
             )
 
             "/play" -> {
@@ -136,6 +138,11 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok()
             }
 
+            "/adb/connect" -> {
+                Adb.connectInBackground(ctx)
+                ok(JSONObject().put("status", Adb.status))
+            }
+
             "/mirror/mode" -> {
                 val m = p["m"].orEmpty().takeIf { it in setOf("fit", "fill", "stretch") }
                     ?: return error(Response.Status.BAD_REQUEST, "fit | fill | stretch")
@@ -153,7 +160,11 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
 
             "/mouse/click" -> {
                 val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
-                if (svc.mouseClick(p["long"] == "1")) ok()
+                val pos = svc.cursorPos()
+                val long = p["long"] == "1"
+                // ADB tap is the most reliable click; gesture is the fallback.
+                if (pos != null && (if (long) Adb.longTap(pos.first, pos.second) else Adb.tap(pos.first, pos.second))) ok()
+                else if (svc.mouseClick(long)) ok()
                 else error(Response.Status.CONFLICT, "Сначала проведите пальцем по тачпаду, чтобы появился курсор")
             }
 
@@ -352,6 +363,15 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             }
             return ok()
         }
+        // Full remote (ADB): real key presses — work in every app.
+        val code = when (k) {
+            "up" -> 19; "down" -> 20; "left" -> 21; "right" -> 22; "ok" -> 23
+            "back" -> 4; "home" -> 3; "recents" -> 187; "enter" -> 66; "menu" -> 82
+            "settings" -> 176; "notifications" -> 83; "power" -> 26; "sleep" -> 223
+            else -> -1
+        }
+        if (code > 0 && Adb.key(code)) return ok()
+        Adb.ensure(ctx)
         val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
         return if (svc.key(k)) ok() else ok(JSONObject().put("ok", false))
     }

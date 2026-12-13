@@ -132,12 +132,18 @@ class MainActivity : ComponentActivity() {
         if (uri != null) AppState.shared = listOf(uri)
         else i.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
             // A shared link (e.g. a direct .mp4 / .m3u8 URL) is played on the TV.
-            val link = Regex("https?://\\S+").find(text)?.value
+            val link = Regex("https?://\\S+").find(text)?.value ?: return@let
+            val host = Uri.parse(link).host.orEmpty()
             val c = AppState.client
-            if (link != null && c != null) {
+            if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(link)) {
+                // YouTube → YouTube app on the TV; direct video file → TV player.
+                if (c == null) { AppState.message = "Сначала подключите телевизор"; return@let }
                 scope.launch(Dispatchers.IO) {
                     try { Actions.openLink(c, link); AppState.tab = 2 } catch (e: Exception) { AppState.message = AppState.friendly(e) }
                 }
+            } else {
+                // Any other site: open in PultTV browser, it finds the video and sends it to the TV.
+                BrowserActivity.open(this, link)
             }
         }
     }
@@ -582,6 +588,15 @@ fun CastScreen() {
         Button(onClick = { pick.launch(arrayOf("video/*", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Text("🎬 Выбрать фильм на телефоне", fontSize = 17.sp)
         }
+        Button(
+            onClick = { BrowserActivity.open(ctx, null) },
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) { Text("🌐 Браузер: найти видео на сайте → ТВ", fontSize = 16.sp) }
+        Text(
+            "Откройте сайт (Kodik, аниме-сайты, онлайн-кинотеатры), включите серию — появится кнопка «▶ На ТВ». " +
+                "Из любого браузера: «Поделиться» → PultTV Пульт.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Text(
             "Фильм не копируется целиком: ТВ проигрывает его прямо с телефона по Wi-Fi. Не выключайте Wi-Fi на телефоне во время просмотра.",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -136,6 +136,8 @@ object Actions {
 
     private val mediaExt = Regex("\\.(mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|wav)(\\?|$)", RegexOption.IGNORE_CASE)
 
+    fun isMediaLink(link: String) = mediaExt.containsMatchIn(link)
+
     /** A link: direct video/music files play in PultTV's player, everything else (YouTube, sites) opens in TV apps. */
     fun openLink(client: TvClient, link: String) {
         val l = link.trim()
