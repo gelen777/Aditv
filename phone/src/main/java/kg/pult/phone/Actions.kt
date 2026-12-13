@@ -200,7 +200,27 @@ object Actions {
     }
 
     /** Streams a video from the phone: the TV plays it directly from the phone. */
+    /** Samsung and others may put apps to sleep; ask once to let PultTV keep streaming. */
+    fun askNoBatterySaving(c: Context) {
+        val prefs = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("askedBattery", false)) return
+        val pm = c.getSystemService(android.os.PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(c.packageName)) return
+        prefs.edit().putBoolean("askedBattery", true).apply()
+        main.post {
+            try {
+                @android.annotation.SuppressLint("BatteryLife")
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                c.startActivity(i)
+            } catch (_: Exception) {
+            }
+        }
+        AppState.message = "Разрешите PultTV работать без ограничений батареи — тогда фильм не остановится, пока вы пользуетесь телефоном"
+    }
+
     fun cast(c: Context, client: TvClient, uri: Uri) {
+        askNoBatterySaving(c)
         val p = describe(c, uri)
         val server = StreamService.ensureServer(c)
         val token = server.register(uri, p.mime, p.size)

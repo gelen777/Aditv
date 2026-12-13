@@ -24,13 +24,48 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
 
-    private data class Item(val uri: Uri, val mime: String, val size: Long)
+    /**
+     * A shared video. The file stays OPEN for the whole film: even if Android takes back access
+     * (e.g. PultTV closed from recent apps, or the file came from Telegram), playback continues.
+     */
+    private class Item(
+        val uri: Uri, val mime: String, val size: Long,
+        val pfd: ParcelFileDescriptor?, val channel: java.nio.channels.FileChannel?
+    )
+
+    /** Reads a part of the open file without moving a shared position (several TV requests at once are fine). */
+    private class ChannelStream(
+        private val ch: java.nio.channels.FileChannel, private var pos: Long, private var left: Long
+    ) : InputStream() {
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (left <= 0) return -1
+            val n = ch.read(java.nio.ByteBuffer.wrap(b, off, minOf(len.toLong(), left).toInt()), pos)
+            if (n <= 0) return -1
+            pos += n
+            left -= n
+            return n
+        }
+
+        override fun close() {} // the file stays open for the next requests
+    }
 
     private val items = ConcurrentHashMap<String, Item>()
 
     fun register(uri: Uri, mime: String, size: Long): String {
+        val pfd = try { ctx.contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
+        val ch = try { pfd?.let { java.io.FileInputStream(it.fileDescriptor).channel } } catch (e: Exception) { null }
+        val realSize = if (size > 0) size else try { ch?.size() ?: -1L } catch (e: Exception) { -1L }
+        return registerItem(Item(uri, mime, realSize, pfd, ch))
+    }
+
+    private fun registerItem(item: Item): String {
         val token = UUID.randomUUID().toString().replace("-", "")
-        items[token] = Item(uri, mime, size)
+        items[token] = item
         return token
     }
 
@@ -142,8 +177,9 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
             partial = true
         }
         val length = end - start + 1
-        val input = openAt(item.uri, start)
-            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
+        val ch = item.channel
+        val input: InputStream = if (ch != null) ChannelStream(ch, start, length) else (openAt(item.uri, start)
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, ""))
         val r = newFixedLengthResponse(
             if (partial) Response.Status.PARTIAL_CONTENT else Response.Status.OK,
             item.mime, input, length
