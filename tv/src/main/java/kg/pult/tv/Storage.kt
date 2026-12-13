@@ -67,9 +67,9 @@ object Storage {
         val uri = FileProvider.getUriForFile(c, c.packageName + ".files", f)
         val i = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime(f))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
-            c.startActivity(i)
+            Ui.start(c, i)
         } catch (e: ActivityNotFoundException) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 Toast.makeText(c, "Нет приложения, чтобы открыть ${f.name}", Toast.LENGTH_LONG).show()

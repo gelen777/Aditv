@@ -1,11 +1,22 @@
 package kg.pult.tv
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -37,12 +48,127 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        removeCursor()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
+        removeCursor()
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ mouse (touchpad on the phone)
+
+    private val main = Handler(Looper.getMainLooper())
+    private var cursor: View? = null
+    private var cursorLp: WindowManager.LayoutParams? = null
+    private var cx = -1f
+    private var cy = -1f
+    private val hideCursor = Runnable { cursor?.visibility = View.GONE }
+
+    private fun screen(): Point {
+        val p = Point()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(p)
+        return p
+    }
+
+    private fun ensureCursor() {
+        if (cursor != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val size = (36 * resources.displayMetrics.density).toInt()
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        val s = screen()
+        if (cx < 0) { cx = s.x / 2f; cy = s.y / 2f }
+        lp.x = cx.toInt(); lp.y = cy.toInt()
+        val v = CursorView(this)
+        wm.addView(v, lp)
+        cursor = v
+        cursorLp = lp
+    }
+
+    private fun removeCursor() {
+        val v = cursor ?: return
+        try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Exception) {}
+        cursor = null
+    }
+
+    fun mouseMove(dx: Float, dy: Float) {
+        main.post {
+            try {
+                ensureCursor()
+                val s = screen()
+                cx = (cx + dx).coerceIn(0f, s.x - 1f)
+                cy = (cy + dy).coerceIn(0f, s.y - 1f)
+                val v = cursor ?: return@post
+                val lp = cursorLp ?: return@post
+                v.visibility = View.VISIBLE
+                lp.x = cx.toInt(); lp.y = cy.toInt()
+                (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(v, lp)
+                main.removeCallbacks(hideCursor)
+                main.postDelayed(hideCursor, 10_000)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Tap (or long press) at the cursor. */
+    fun mouseClick(long: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 24 || cx < 0) return false
+        val path = Path().apply { moveTo(cx, cy) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, if (long) 800 else 60))
+            .build()
+        main.removeCallbacks(hideCursor)
+        main.postDelayed(hideCursor, 10_000)
+        return dispatchGesture(g, null, null)
+    }
+
+    /** Scroll the page under the cursor (positive = down). */
+    fun mouseScroll(dy: Float): Boolean {
+        if (Build.VERSION.SDK_INT < 24) return false
+        val s = screen()
+        val x = if (cx < 0) s.x / 2f else cx
+        val y0 = if (cy < 0) s.y / 2f else cy
+        val y1 = (y0 - dy).coerceIn(1f, s.y - 2f)
+        val path = Path().apply { moveTo(x, y0); lineTo(x, y1) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 250))
+            .build()
+        return dispatchGesture(g, null, null)
+    }
+
+    private class CursorView(c: android.content.Context) : View(c) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3f
+        }
+        private val arrow = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            arrow.reset()
+            arrow.moveTo(2f, 2f)
+            arrow.lineTo(2f, h * 0.85f)
+            arrow.lineTo(w * 0.3f, h * 0.62f)
+            arrow.lineTo(w * 0.52f, h * 0.98f)
+            arrow.lineTo(w * 0.66f, h * 0.9f)
+            arrow.lineTo(w * 0.45f, h * 0.55f)
+            arrow.lineTo(w * 0.8f, h * 0.55f)
+            arrow.close()
+            canvas.drawPath(arrow, fill)
+            canvas.drawPath(arrow, stroke)
+        }
     }
 
     fun key(k: String): Boolean = when (k) {
@@ -51,6 +177,9 @@ class RemoteAccessibilityService : AccessibilityService() {
         "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
         "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
         "settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        "power" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+        "sleep" -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            else performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
         "up" -> move(View.FOCUS_UP)
         "down" -> move(View.FOCUS_DOWN)
         "left" -> move(View.FOCUS_LEFT)

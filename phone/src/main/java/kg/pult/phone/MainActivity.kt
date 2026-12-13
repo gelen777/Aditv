@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
             val c = AppState.client
             if (link != null && c != null) {
                 scope.launch(Dispatchers.IO) {
-                    try { Actions.castLink(c, link); AppState.tab = 1 } catch (e: Exception) { AppState.message = AppState.friendly(e) }
+                    try { Actions.openLink(c, link); AppState.tab = 2 } catch (e: Exception) { AppState.message = AppState.friendly(e) }
                 }
             }
         }
@@ -194,13 +194,13 @@ fun App() {
         bottomBar = {
             if (tv != null) {
                 NavigationBar {
-                    val tabs = listOf("🎮" to "Пульт", "🎬" to "Кино", "📁" to "Файлы", "📦" to "Прилож.")
+                    val tabs = listOf("🎮" to "Пульт", "📱" to "Экран", "🎬" to "Кино", "📁" to "Файлы", "📦" to "Прилож.")
                     tabs.forEachIndexed { i, (icon, label) ->
                         NavigationBarItem(
                             selected = AppState.tab == i,
                             onClick = { AppState.tab = i },
                             icon = { Text(icon, fontSize = 20.sp) },
-                            label = { Text(label) }
+                            label = { Text(label, fontSize = 11.sp, maxLines = 1) }
                         )
                     }
                 }
@@ -222,8 +222,9 @@ fun App() {
                     Box(Modifier.weight(1f)) {
                         when (AppState.tab) {
                             0 -> RemoteScreen()
-                            1 -> CastScreen()
-                            2 -> FilesScreen()
+                            1 -> ScreenTab()
+                            2 -> CastScreen()
+                            3 -> FilesScreen()
                             else -> AppsScreen()
                         }
                     }
@@ -424,15 +425,26 @@ fun RemoteScreen() {
             Pill("▦ Окна") { key("recents") }
         }
 
-        // D-pad
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            RoundKey("▲") { key("up") }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundKey("◀") { key("left") }
-                RoundKey("OK", size = 96.dp, primary = true) { key("ok") }
-                RoundKey("▶") { key("right") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (AppState.touchpad) OutlinedButton(onClick = { AppState.touchpad = false }) { Text("✚ Кнопки") }
+            else Button(onClick = {}) { Text("✚ Кнопки") }
+            if (AppState.touchpad) Button(onClick = {}) { Text("🖱 Тачпад") }
+            else OutlinedButton(onClick = { AppState.touchpad = true }) { Text("🖱 Тачпад") }
+        }
+
+        if (AppState.touchpad) {
+            Touchpad()
+        } else {
+            // D-pad
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoundKey("▲") { key("up") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundKey("◀") { key("left") }
+                    RoundKey("OK", size = 96.dp, primary = true) { key("ok") }
+                    RoundKey("▶") { key("right") }
+                }
+                RoundKey("▼") { key("down") }
             }
-            RoundKey("▼") { key("down") }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -440,14 +452,19 @@ fun RemoteScreen() {
             Pill("🔇") { key("mute") }
             Pill("🔊 +") { key("volup") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pill("⏪") { scope.tv { it.get("/cmd", mapOf("c" to "rew")) } }
-            Pill("⏯") { key("playpause") }
-            Pill("⏩") { scope.tv { it.get("/cmd", mapOf("c" to "fwd")) } }
+        // Media buttons work in any app: YouTube, Netflix, players…
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallKey("⏮") { key("prev") }
+            SmallKey("⏪") { key("rew") }
+            SmallKey("⏯") { key("playpause") }
+            SmallKey("⏩") { key("fwd") }
+            SmallKey("⏭") { key("next") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pill("⚙ Быстрые настр.") { key("settings") }
-            Pill("🔔") { key("notifications") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallKey("⏻ Питание") { key("power") }
+            SmallKey("🌙 Сон") { key("sleep") }
+            SmallKey("⚙") { key("settings") }
+            SmallKey("🔔") { key("notifications") }
         }
 
         HorizontalDivider()
@@ -463,6 +480,13 @@ fun RemoteScreen() {
         }
         Text("Кнопки громкости телефона на этой вкладке меняют громкость ТВ.", fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun SmallKey(label: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(label, fontSize = 15.sp, maxLines = 1)
     }
 }
 
@@ -560,15 +584,19 @@ fun CastScreen() {
         }
 
         HorizontalDivider()
-        Text("Ссылка на видео (mp4, m3u8 и т. п.)", fontWeight = FontWeight.SemiBold)
+        Text("Ссылка (YouTube, сайт, mp4, m3u8…)", fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = link, onValueChange = { link = it }, singleLine = true,
             modifier = Modifier.fillMaxWidth(), label = { Text("https://…") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
         )
-        OutlinedButton(enabled = link.startsWith("http"), onClick = { val l = link; scope.tv { Actions.castLink(it, l) } }) {
+        OutlinedButton(enabled = link.startsWith("http"), onClick = { val l = link; scope.tv { Actions.openLink(it, l) } }) {
             Text("Открыть на ТВ")
         }
+        Text(
+            "Ссылки YouTube откроются в приложении YouTube на ТВ, сайты — в браузере ТВ. Ещё проще: в YouTube на телефоне «Поделиться» → PultTV Пульт.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -650,7 +678,12 @@ fun AppsScreen() {
         if (uri != null) scope.tv { Actions.sendApkFile(ctx, it, uri) }
     }
 
+    var tvMode by remember { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AppsModeSwitch(tvMode) { tvMode = it }
+        if (tvMode) {
+            TvAppsSection()
+        } else {
         Button(
             enabled = AppState.transfer == null,
             onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
@@ -691,6 +724,7 @@ fun AppsScreen() {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -737,7 +771,7 @@ fun ShareDialog() {
                     }
                     TextButton(onClick = {
                         AppState.shared = emptyList()
-                        AppState.tab = 2
+                        AppState.tab = 3
                         scope.tv {
                             if (p.name.endsWith(".apk", true)) Actions.sendApkFile(ctx, it, p.uri)
                             else Actions.sendFiles(ctx, it, listOf(p.uri))

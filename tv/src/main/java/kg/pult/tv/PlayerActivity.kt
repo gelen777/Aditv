@@ -27,8 +27,8 @@ class PlayerActivity : Activity() {
             val i = Intent(c, PlayerActivity::class.java)
                 .putExtra("url", url)
                 .putExtra("title", title ?: "")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            c.startActivity(i)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            Ui.start(c, i)
         }
     }
 

@@ -4,7 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
@@ -36,6 +41,8 @@ object AppState {
     var tvVersion by mutableIntStateOf(0)
     /** True only while the app is on screen: no polling of the TV in the background. */
     var visible by mutableStateOf(false)
+    var touchpad by mutableStateOf(false)
+    val tvIcons = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
 
     val client: TvClient? get() = tv?.let { TvClient(it) }
 
@@ -63,6 +70,7 @@ object AppState {
 }
 
 object Actions {
+    private val main = Handler(Looper.getMainLooper())
 
     fun describe(c: Context, uri: Uri): Picked {
         var name: String? = null
@@ -107,7 +115,30 @@ object Actions {
         val ip = client.phoneIp()
         val url = "http://$ip:$STREAM_PORT/v/$token/${Uri.encode(p.name)}"
         client.get("/play", mapOf("url" to url, "title" to p.name))
-        AppState.tab = 1
+        AppState.tab = 2
+    }
+
+    private val mediaExt = Regex("\\.(mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|wav)(\\?|$)", RegexOption.IGNORE_CASE)
+
+    /** A link: direct video/music files play in PultTV's player, everything else (YouTube, sites) opens in TV apps. */
+    fun openLink(client: TvClient, link: String) {
+        val l = link.trim()
+        if (mediaExt.containsMatchIn(l)) castLink(client, l)
+        else client.get("/open", mapOf("url" to l))
+    }
+
+    /** Shows phone photos on the TV (the TV loads them from the phone). */
+    fun showPhotos(c: Context, client: TvClient, uris: List<Uri>) {
+        val server = StreamService.ensureServer(c)
+        val ip = client.phoneIp()
+        val urls = uris.take(40).map { uri ->
+            keepAccess(c, uri)
+            val p = describe(c, uri)
+            val token = server.register(uri, p.mime, p.size)
+            "http://$ip:$STREAM_PORT/v/$token/${Uri.encode(p.name)}"
+        }
+        client.get("/image", mapOf("urls" to urls.joinToString("\n")))
+        if (urls.size > 1) AppState.message = "Листайте фото стрелками ◀ ▶ на пульте"
     }
 
     fun castLink(client: TvClient, link: String) {
@@ -229,17 +260,37 @@ object Actions {
         }
     }
 
-    /** Downloads the new phone app and opens the Android install window. */
+    /**
+     * Downloads the new phone app and opens the standard Android install window
+     * (the same one as when you tap an APK file — works on Samsung and others).
+     */
     fun updatePhone(c: Context) {
-        try {
-            val f = Updater.download(c, "PultTV-phone.apk") { d, t ->
+        if (Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
+            main.post {
+                try {
+                    c.startActivity(
+                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            AppState.message = "Разрешите установку для PultTV Пульт, вернитесь и нажмите «Обновить телефон» ещё раз"
+            return
+        }
+        val f = try {
+            Updater.download(c, "PultTV-phone.apk") { d, t ->
                 AppState.transfer = Transfer("Обновление пульта", d, t)
             }
-            AppState.transfer = null
-            Installer.install(c, listOf(f), deleteAfter = true)
         } finally {
             AppState.transfer = null
         }
+        val uri = FileProvider.getUriForFile(c, c.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        main.post { c.startActivity(i) }
+        AppState.message = "Нажмите «Обновить» в окне Android"
     }
 
     /** Downloads the new TV app on the phone and sends it to the TV for installation. */

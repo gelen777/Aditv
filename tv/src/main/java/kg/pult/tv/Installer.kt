@@ -30,7 +30,84 @@ object Installer {
     @Volatile var pendingConfirm: Intent? = null
 
     fun canInstall(c: Context): Boolean =
-        Build.VERSION.SDK_INT < 26 || c.packageManager.canRequestPackageInstalls()
+        if (Build.VERSION.SDK_INT >= 26) c.packageManager.canRequestPackageInstalls()
+        else try {
+            @Suppress("DEPRECATION")
+            android.provider.Settings.Secure.getInt(c.contentResolver, android.provider.Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
+        } catch (e: Exception) { true }
+
+    /** Folder for APKs waiting to be installed (readable by the Android installer). */
+    fun apkDir(c: Context): File {
+        val d = c.getExternalFilesDir("apk") ?: File(c.cacheDir, "apk")
+        d.mkdirs()
+        return d
+    }
+
+    @Volatile private var expectedPkg: String? = null
+    private var listening = false
+
+    /** Knows when Android has finished installing (new app appears in the system). */
+    @Synchronized
+    fun listenForInstalls(c: Context) {
+        if (listening) return
+        listening = true
+        val f = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, i: Intent) {
+                val pkg = i.data?.schemeSpecificPart ?: return
+                if (i.action == Intent.ACTION_PACKAGE_ADDED && i.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+                val exp = expectedPkg
+                if (state == State.CONFIRM && (exp == null || exp == pkg)) {
+                    expectedPkg = null
+                    pendingConfirm = null
+                    set(State.DONE, "Приложение установлено ✓")
+                }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            c.applicationContext, r, f, androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+        )
+    }
+
+    /**
+     * Installs one APK with the standard Android install window — the same way a file manager does.
+     * This is the most compatible way on TV boxes (old Android versions included).
+     */
+    fun installFile(c: Context, apk: File) {
+        listenForInstalls(c)
+        seq++
+        expectedPkg = try {
+            c.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
+        } catch (e: Exception) { null }
+        if (expectedPkg == null) {
+            set(State.ERROR, "Файл повреждён или это не APK")
+            return
+        }
+        val uri = if (Build.VERSION.SDK_INT >= 24) {
+            androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".files", apk)
+        } else {
+            android.net.Uri.fromFile(apk)
+        }
+        @Suppress("DEPRECATION")
+        val i = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        pendingConfirm = Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val shown = showConfirm(c)
+        val hint = if (!canInstall(c))
+            " Если Android скажет, что установка запрещена — откройте «Настройки» в окне и разрешите PultTV (или «Неизвестные источники»)."
+        else ""
+        set(
+            State.CONFIRM,
+            if (shown) "На ТВ открыто окно установки — выберите «Установить» стрелками и нажмите OK.$hint"
+            else "Откройте PultTV на ТВ и нажмите «Подтвердить установку».$hint"
+        )
+    }
 
     /** Install sessions being filled directly from the network: group -> session id. */
     private val groups = ConcurrentHashMap<String, Int>()

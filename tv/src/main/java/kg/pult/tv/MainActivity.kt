@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
             Storage.Kind.MEDIA -> PlayerActivity.start(this, Uri.fromFile(f).toString(), f.name)
             Storage.Kind.APK -> Thread {
                 try {
-                    Installer.install(this, listOf(f), deleteAfter = false)
+                    Installer.installFile(this, f)
                 } catch (e: Exception) {
                     runOnUiThread { Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show() }
                 }
@@ -170,8 +170,8 @@ class MainActivity : ComponentActivity() {
                                 val f = Updater.download(this@MainActivity, "PultTV-tv.apk") { d, t ->
                                     Installer.lastMessage = if (t > 0) "Скачиваю ${r.name}: ${d * 100 / t}%" else "Скачиваю ${r.name}…"
                                 }
-                                Installer.install(this@MainActivity, listOf(f), deleteAfter = true)
-                                "Подтвердите установку на экране"
+                                Installer.installFile(this@MainActivity, f)
+                                Installer.lastMessage
                             } else {
                                 "У вас последняя версия"
                             }
@@ -182,11 +182,16 @@ class MainActivity : ComponentActivity() {
                     }.start()
                 }
 
-                if (Build.VERSION.SDK_INT >= 26) {
-                    TvButton(
-                        if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
-                        highlight = !canInstall
-                    ) { openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true) }
+                TvButton(
+                    if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
+                    highlight = !canInstall
+                ) {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true)
+                    } else {
+                        // Old Android: one switch "Unknown sources" in Security settings.
+                        openSettings(Settings.ACTION_SECURITY_SETTINGS)
+                    }
                 }
             }
             if (pending) {

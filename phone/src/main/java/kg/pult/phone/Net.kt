@@ -50,6 +50,18 @@ class TvClient(val tv: Tv) {
         }
     }
 
+    fun bytes(path: String, params: Map<String, String> = emptyMap()): ByteArray {
+        val c = URL(url(path, params)).openConnection() as HttpURLConnection
+        c.connectTimeout = 3000
+        c.readTimeout = 8000
+        try {
+            if (c.responseCode !in 200..299) throw IOException("Ошибка ТВ (${c.responseCode})")
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun upload(
         path: String,
         params: Map<String, String>,

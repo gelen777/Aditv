@@ -8,6 +8,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,6 +44,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             try {
                 s.start(60_000, false)
                 instance = s
+                Installer.listenForInstalls(app)
                 registerNsd(app)
             } catch (e: IOException) {
                 Log.e(TAG, "Server start failed", e)
@@ -122,6 +124,62 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok()
             }
 
+            "/mirror/start" -> {
+                MirrorActivity.start(ctx)
+                ok()
+            }
+
+            "/mouse" -> {
+                val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
+                svc.mouseMove(p["dx"]?.toFloatOrNull() ?: 0f, p["dy"]?.toFloatOrNull() ?: 0f)
+                ok()
+            }
+
+            "/mouse/click" -> {
+                val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
+                if (svc.mouseClick(p["long"] == "1")) ok()
+                else error(Response.Status.CONFLICT, "Сначала проведите пальцем по тачпаду, чтобы появился курсор")
+            }
+
+            "/mouse/scroll" -> {
+                val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
+                svc.mouseScroll(p["dy"]?.toFloatOrNull() ?: 0f)
+                ok()
+            }
+
+            "/apps" -> ok(JSONObject().put("apps", TvApps.list(ctx)))
+
+            "/appicon" -> {
+                val png = TvApps.iconPng(ctx, p["pkg"].orEmpty())
+                val r = newFixedLengthResponse(Response.Status.OK, "image/png", java.io.ByteArrayInputStream(png), png.size.toLong())
+                r.addHeader("Cache-Control", "max-age=86400")
+                r
+            }
+
+            "/launch" -> {
+                TvApps.launch(ctx, p["pkg"].orEmpty())
+                ok()
+            }
+
+            "/uninstall" -> {
+                TvApps.uninstall(ctx, p["pkg"].orEmpty())
+                ok()
+            }
+
+            "/open" -> {
+                val url = p["url"].orEmpty()
+                if (!url.startsWith("http")) return error(Response.Status.BAD_REQUEST, "Нужна ссылка http(s)://")
+                TvApps.openLink(ctx, url)
+                ok()
+            }
+
+            "/image" -> {
+                val urls = p["urls"].orEmpty().split('\n').map { it.trim() }.filter { it.startsWith("http") }
+                if (urls.isEmpty()) return error(Response.Status.BAD_REQUEST, "Нет фото")
+                ImageActivity.start(ctx, urls)
+                ok()
+            }
+
             "/cmd" -> {
                 PlayerControl.command(p["c"].orEmpty(), p["ms"]?.toLongOrNull())
                 ok()
@@ -164,7 +222,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 when (Storage.kind(f)) {
                     Storage.Kind.MEDIA -> PlayerActivity.start(ctx, Uri.fromFile(f).toString(), f.name)
                     Storage.Kind.APK -> {
-                        Installer.install(ctx, listOf(f), deleteAfter = false)
+                        Installer.installFile(ctx, f)
                         return ok(JSONObject().put("seq", Installer.seq).put("install", true))
                     }
                     Storage.Kind.OTHER -> Storage.openWithOtherApp(ctx, f)
@@ -173,19 +231,23 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             }
 
             "/apk" -> {
-                // The APK goes straight from Wi-Fi into the Android installer: no temporary copy on disk.
                 val group = safeGroup(p["group"].orEmpty())
                 val name = Storage.safeName(p["name"].orEmpty().ifBlank { "part.apk" })
-                val len = s.headers["content-length"]?.toLongOrNull()
-                    ?: return error(Response.Status.BAD_REQUEST, "Content-Length required")
-                Installer.writePart(ctx, group, name, len, s.inputStream)
+                if (name == "part0.apk") {
+                    // New install: clear old leftovers.
+                    Installer.apkDir(ctx).listFiles()?.forEach { if (it.name != group) it.deleteRecursively() }
+                }
+                receiveBody(s, File(File(Installer.apkDir(ctx), group), name))
                 ok()
             }
 
             "/apk/install" -> {
                 val group = safeGroup(p["group"].orEmpty())
-                if (!Installer.hasGroup(group)) return error(Response.Status.NOT_FOUND, "APK не получен")
-                Installer.commitGroup(ctx, group)
+                val dir = File(Installer.apkDir(ctx), group)
+                val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name }
+                if (files.isNullOrEmpty()) return error(Response.Status.NOT_FOUND, "APK не получен")
+                if (files.size == 1) Installer.installFile(ctx, files[0])
+                else Installer.install(ctx, files, deleteAfter = true)
                 ok(JSONObject().put("canInstall", Installer.canInstall(ctx)).put("seq", Installer.seq))
             }
 
@@ -197,7 +259,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                         if (Updater.isNewer(r)) {
                             Installer.lastMessage = "Скачиваю обновление ${r.name}…"
                             val f = Updater.download(ctx, "PultTV-tv.apk")
-                            Installer.install(ctx, listOf(f), deleteAfter = true)
+                            Installer.installFile(ctx, f)
                         } else {
                             Installer.lastMessage = "На ТВ уже последняя версия"
                         }
@@ -241,6 +303,13 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI); return ok()
             }
         }
+        // Photos on screen: left / right switch photos.
+        ImageActivity.active?.let { img ->
+            when (k) {
+                "left", "prev", "rew" -> { img.prev(); return ok() }
+                "right", "next", "fwd" -> { img.next(); return ok() }
+            }
+        }
         // When our player is on screen, OK / left / right control playback.
         if (PlayerControl.isForeground) {
             when (k) {
@@ -250,8 +319,22 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 "up", "down" -> { PlayerControl.command("controls", null); return ok() }
             }
         }
-        if (k == "playpause" && PlayerControl.isActive) {
-            PlayerControl.command("playpause", null); return ok()
+        // Media buttons: our player if it is open, otherwise any app playing (YouTube, Netflix…).
+        val media = mapOf(
+            "playpause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            "next" to KeyEvent.KEYCODE_MEDIA_NEXT,
+            "prev" to KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            "fwd" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            "rew" to KeyEvent.KEYCODE_MEDIA_REWIND,
+            "stop" to KeyEvent.KEYCODE_MEDIA_STOP
+        )
+        media[k]?.let { code ->
+            if (PlayerControl.isActive && k != "next" && k != "prev") {
+                PlayerControl.command(k, null)
+            } else {
+                TvApps.mediaKey(ctx, code)
+            }
+            return ok()
         }
         val svc = RemoteAccessibilityService.instance ?: return needAccessibility()
         return if (svc.key(k)) ok() else ok(JSONObject().put("ok", false))
