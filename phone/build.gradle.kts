@@ -63,4 +63,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("androidx.webkit:webkit:1.12.1")
 }

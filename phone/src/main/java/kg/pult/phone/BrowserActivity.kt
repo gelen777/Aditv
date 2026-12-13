@@ -64,34 +64,37 @@ class BrowserActivity : Activity() {
 
     // ---- automatic search ("give me the videos from this link")
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var autoMode = false
+    @Volatile private var autoMode = false
     private var pageUrl: String? = null
-    private val frameQueue = ArrayDeque<String>()
-    private val triedFrames = HashSet<String>()
     private var presentScheduled = false
     /** Send to the TV as soon as a video starts on the site (no button needed). */
-    private var autoSend = true
+    @Volatile private var autoSend = true
     private var autoSendScheduled = false
     private var lastAutoSend = 0L
     private var searchStarted = 0L
     private lateinit var status: android.widget.TextView
-    private val ADS = Regex("(googletagmanager|doubleclick|googlesyndication|facebook|vk\\.com/widget|yandex\\.ru/(metrika|ads)|mc\\.yandex|recaptcha|disqus|telegram)", RegexOption.IGNORE_CASE)
+    /** Links already checked (ads / broken ones are not checked twice) and good videos found so far. */
+    private val checked = HashSet<String>()
+    private val good = ArrayList<VideoProbe.Option>()
+    private var probing = false
 
-    /** Receives what the page script finds: direct video links and embedded players (iframes). */
+    /** Bridge for the page script (it also runs inside embedded players such as Kodik). */
     inner class PageBridge {
+        @android.webkit.JavascriptInterface
+        fun isAuto(): Boolean = autoMode
+
         @android.webkit.JavascriptInterface
         fun report(json: String) {
             try {
                 val o = org.json.JSONObject(json)
                 val media = o.optJSONArray("media")
                 val frames = o.optJSONArray("frames")
+                val page = o.optString("page").takeIf { it.startsWith("http") }
                 runOnUiThread {
-                    if (media != null) for (k in 0 until media.length()) addCandidate(media.getString(k), web.url)
+                    val ref = page ?: web.url
+                    if (media != null) for (k in 0 until media.length()) addCandidate(media.getString(k), ref)
                     if (frames != null) for (k in 0 until frames.length()) {
-                        val f = frames.getString(k)
-                        val yt = youtubeWatch(f)
-                        if (yt != null) addCandidate(yt, web.url)
-                        else if (!ADS.containsMatchIn(f) && f !in triedFrames && f !in frameQueue) frameQueue.addLast(f)
+                        youtubeWatch(frames.getString(k))?.let { addCandidate(it, ref) }
                     }
                 }
             } catch (_: Exception) {
@@ -105,76 +108,90 @@ class BrowserActivity : Activity() {
     }
 
     private fun addCandidate(u: String, referer: String?) {
-        if (!u.startsWith("http") || found.any { it.url == u }) return
+        if (!u.startsWith("http") || found.any { it.url == u } || u in checked) return
         val isYt = u.contains("youtube.com/watch")
         if (!isYt && !VideoProbe.looksLikeVideo(u)) return
         found.add(Found(u, referer, null))
         showCast()
-        if (autoMode) schedulePresent()
+        if (autoMode) schedulePresent() else maybeAutoSend()
     }
 
-    /** Script run inside the page: collects videos, presses "play", lists player iframes. */
-    private val scanJs = """
-        (function(){
-          var out=[], fr=[];
-          try{
-            document.querySelectorAll('video,source,audio').forEach(function(v){
-              var s=v.currentSrc||v.src; if(s&&s.indexOf('blob:')!==0) out.push(s);
-              try{v.muted=true; var p=v.play(); if(p&&p.catch)p.catch(function(){});}catch(e){}
-            });
-            document.querySelectorAll('meta[property^="og:video"]').forEach(function(m){ if(m.content) out.push(m.content); });
-            var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
-            var re=/https?:\/\/[^"'\s<>]+?\.(m3u8|mp4|mpd)[^"'\s<>]*/gi, r;
-            while((r=re.exec(html))&&out.length<60) out.push(r[0].replace(/&amp;/g,'&'));
-            document.querySelectorAll('iframe').forEach(function(f){ var s=f.src||f.getAttribute('data-src'); if(s&&s.indexOf('http')===0) fr.push(s); });
-            ['.vjs-big-play-button','.plyr__control--overlaid','.jw-icon-display','.fp-play','button[aria-label*="lay"]','button[class*="play"]','div[class*="play-button"]'].forEach(function(sel){
+    /**
+     * Page script: collects video links and (in automatic mode) starts the player — muted, only if
+     * nothing is playing yet, at most a few times. Runs in the page AND inside player iframes.
+     */
+    private val scanBody = """
+        if(!window.PultJs) return;
+        var auto=false; try{auto=PultJs.isAuto();}catch(e){}
+        var out=[], fr=[], playing=false;
+        try{
+          document.querySelectorAll('video,audio,source').forEach(function(v){
+            var s=v.currentSrc||v.src; if(s&&s.indexOf('blob:')!==0) out.push(s);
+            if(v.tagName==='VIDEO'&&!v.paused) playing=true;
+          });
+          document.querySelectorAll('meta[property^="og:video"]').forEach(function(m){ if(m.content) out.push(m.content); });
+          var html=document.documentElement.innerHTML.replace(/\\\//g,'/');
+          var re=/https?:\/\/[^"'\s<>]+?\.(m3u8|mp4|mpd)[^"'\s<>]*/gi, r;
+          while((r=re.exec(html))&&out.length<60) out.push(r[0].replace(/&amp;/g,'&'));
+          document.querySelectorAll('iframe').forEach(function(f){ var s=f.src||f.getAttribute('data-src'); if(s&&s.indexOf('http')===0) fr.push(s); });
+          window.__pultClicks=window.__pultClicks||0;
+          if(auto&&!playing&&window.__pultClicks<5){
+            window.__pultClicks++;
+            document.querySelectorAll('video').forEach(function(v){ try{v.muted=true; var p=v.play(); if(p&&p.catch)p.catch(function(){});}catch(e){} });
+            ['.vjs-big-play-button','.plyr__control--overlaid','.jw-icon-display','.fp-play','.play_button','.play-button','button[aria-label*="lay"]','button[class*="play"]','div[class*="play_button"]','div[class*="play-button"]'].forEach(function(sel){
               var b=document.querySelector(sel); if(b&&b.tagName!=='A') try{b.click();}catch(e){}
             });
-          }catch(e){}
-          PultJs.report(JSON.stringify({media:out,frames:fr}));
-        })();
+          }
+        }catch(e){}
+        if(out.length||fr.length) PultJs.report(JSON.stringify({media:out,frames:fr,page:location.href}));
     """.trimIndent()
 
+    private val scanJs get() = "(function(){$scanBody})();"
+
+    /** Injected at the start of every page and every iframe: repeats the scan for ~1 minute. */
+    private val loopJs get() =
+        "(function(){if(window.__pult)return;window.__pult=1;var n=0;var f=function(){$scanBody};" +
+            "var iv=setInterval(function(){try{f();}catch(e){} if(++n>40)clearInterval(iv);},1500);})();"
+
     private fun scan() {
-        if (!autoMode) return
         web.evaluateJavascript(scanJs, null)
     }
 
     /** User pressed play on the site: collect the variants for a moment, then send to the TV. */
     private fun maybeAutoSend() {
-        if (!autoSend || autoSendScheduled) return
+        if (!autoSend || autoSendScheduled || probing) return
         if (System.currentTimeMillis() - lastAutoSend < 8000) return // same video, already sent
         autoSendScheduled = true
         status.visibility = View.VISIBLE
-        status.text = "📺 Видео найдено — отправляю на ТВ…"
+        status.text = "📺 Видео найдено — проверяю…"
         handler.postDelayed({
             autoSendScheduled = false
-            status.visibility = View.GONE
-            lastAutoSend = System.currentTimeMillis()
-            chooseAndCast()
+            runProbe(MODE_AUTOSEND)
         }, 2500)
     }
 
     private fun schedulePresent() {
         if (presentScheduled) return
         presentScheduled = true
-        status.text = "Нашёл видео, проверяю остальные…"
-        handler.postDelayed({ present() }, 3500)
+        status.text = "Нашёл видео, проверяю…"
+        handler.postDelayed({ runProbe(MODE_AUTO) }, 3000)
     }
 
-    /** Search timeline: scan the page, then open embedded players one by one, then give up. */
+    /** Search timeline: keep scanning (the player may show ads first), give up after 45 s. */
     private val tick = object : Runnable {
         override fun run() {
-            if (!autoMode || presentScheduled) return
+            if (!autoMode) return
             val sec = (System.currentTimeMillis() - searchStarted) / 1000
-            scan()
-            if (found.isEmpty() && sec >= 5 && frameQueue.isNotEmpty() && sec % 5 == 0L) {
-                val f = frameQueue.removeFirst()
-                triedFrames.add(f)
-                status.text = "Открываю плеер на странице: " + (Uri.parse(f).host ?: "")
-                web.loadUrl(f, mapOf("Referer" to (pageUrl ?: f)))
+            if (!presentScheduled && !probing) scan()
+            if (sec >= 45 && !probing) {
+                endAuto()
+                if (good.isEmpty()) Toast.makeText(
+                    this@BrowserActivity,
+                    "Видео не запустилось само. Нажмите ▶ в плеере на странице — PultTV сразу отправит его на ТВ",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
             }
-            if (sec >= 25) { present(); return }
             handler.postDelayed(this, 1000)
         }
     }
@@ -182,8 +199,6 @@ class BrowserActivity : Activity() {
     private fun startAutoSearch() {
         autoMode = true
         presentScheduled = false
-        frameQueue.clear()
-        triedFrames.clear()
         searchStarted = System.currentTimeMillis()
         status.visibility = View.VISIBLE
         status.text = "Ищу видео на странице…"
@@ -191,20 +206,11 @@ class BrowserActivity : Activity() {
         handler.postDelayed(tick, 2000)
     }
 
-    private fun present() {
-        if (!autoMode) return
+    private fun endAuto() {
         autoMode = false
+        presentScheduled = false
         handler.removeCallbacks(tick)
         status.visibility = View.GONE
-        when {
-            found.isEmpty() -> {
-                web.loadUrl(pageUrl ?: return)
-                Toast.makeText(
-                    this, "Видео не нашлось само. Включите его на странице — появится кнопка «▶ На ТВ»", Toast.LENGTH_LONG
-                ).show()
-            }
-            else -> chooseAndCast()
-        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -270,7 +276,7 @@ class BrowserActivity : Activity() {
             visibility = View.GONE
             setBackgroundColor(Color.parseColor("#7C3AED"))
             setTextColor(Color.WHITE)
-            setOnClickListener { chooseAndCast() }
+            setOnClickListener { runProbe(MODE_BUTTON) }
         }
         frame.addView(
             castButton,
@@ -298,6 +304,10 @@ class BrowserActivity : Activity() {
             setSupportMultipleWindows(false) // blocks pop-up ads
         }
         web.addJavascriptInterface(PageBridge(), "PultJs")
+        // Run the video finder inside embedded players too (Kodik etc.), not only on the page itself.
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, loopJs, setOf("*"))
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
@@ -312,17 +322,18 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (autoMode) { scan(); handler.postDelayed({ scan() }, 1500) }
+                scan()
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
-                if (VideoProbe.looksLikeVideo(u) && found.none { it.url == u }) {
+                if (VideoProbe.looksLikeVideo(u) && found.none { it.url == u } && u !in checked) {
                     val h = request.requestHeaders
                     val ref = h["Referer"] ?: h["referer"]
                     val origin = h["Origin"] ?: h["origin"]
                     found.add(Found(u, ref, origin))
                     runOnUiThread {
+                        if (u in checked) return@runOnUiThread
                         showCast()
                         if (autoMode) schedulePresent() else maybeAutoSend()
                     }
@@ -356,6 +367,8 @@ class BrowserActivity : Activity() {
             else -> "https://www.google.com/search?q=" + Uri.encode(t)
         }
         found.clear()
+        good.clear()
+        checked.clear()
         castButton.visibility = View.GONE
         pageUrl = url
         if (autoMode) startAutoSearch()
@@ -380,32 +393,56 @@ class BrowserActivity : Activity() {
         return headers
     }
 
-    /** Checks every found link (removes ads, finds quality/duration/size) and shows a clear list. */
-    private fun chooseAndCast() {
-        val list = found.toList()
-        if (list.isEmpty()) return
+    private val MODE_BUTTON = 0
+    private val MODE_AUTO = 1
+    private val MODE_AUTOSEND = 2
+
+    /**
+     * Checks the newly found links (removes ads, finds quality/duration/size).
+     * While only ads were found, automatic modes keep waiting for the real episode.
+     */
+    private fun runProbe(mode: Int) {
+        if (probing) return
+        val list = found.filter { it.url !in checked }
+        if (list.isEmpty() && good.isEmpty()) {
+            presentScheduled = false
+            if (mode == MODE_BUTTON) Toast.makeText(this, "Пока нет видео — включите серию на странице", Toast.LENGTH_SHORT).show()
+            return
+        }
+        probing = true
         status.visibility = View.VISIBLE
         status.text = "Проверяю найденные видео…"
         castButton.isEnabled = false
         // Headers are read from the page here (WebView may only be used on the main thread).
         val headers = list.map { headersFor(it) }
         thread {
-            val options = VideoProbe.sort(
-                list.flatMapIndexed { i, f ->
-                    try { VideoProbe.probe(f.url, f.referer, f.origin, headers[i]) } catch (e: Exception) { emptyList() }
-                }
-            )
+            val options = list.flatMapIndexed { i, f ->
+                try { VideoProbe.probe(f.url, f.referer, f.origin, headers[i]) } catch (e: Exception) { emptyList() }
+            }
             runOnUiThread {
-                status.visibility = View.GONE
+                if (isDestroyed) return@runOnUiThread
+                probing = false
                 castButton.isEnabled = true
-                when (options.size) {
-                    0 -> Toast.makeText(
-                        this, "Это была реклама — настоящее видео ещё не запущено. Пропустите рекламу и включите серию.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    1 -> cast(options[0])
-                    else -> showChoice(options)
+                checked.addAll(list.map { it.url })
+                found.removeIf { it.url in checked }
+                good.addAll(options)
+                if (good.isEmpty()) {
+                    presentScheduled = false
+                    when (mode) {
+                        MODE_AUTO -> status.text = "Идёт реклама — жду начала серии…"
+                        MODE_AUTOSEND -> { status.text = "Это реклама — жду начала серии…"; lastAutoSend = 0 }
+                        else -> {
+                            status.visibility = View.GONE
+                            Toast.makeText(this, "Это реклама — дождитесь начала серии и нажмите ещё раз", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    if (found.isEmpty()) castButton.visibility = View.GONE
+                    return@runOnUiThread
                 }
+                endAuto()
+                val sorted = VideoProbe.sort(good)
+                lastAutoSend = System.currentTimeMillis()
+                if (sorted.size == 1) cast(sorted[0]) else showChoice(sorted)
             }
         }
     }
@@ -470,6 +507,7 @@ class BrowserActivity : Activity() {
                     Toast.makeText(this, "▶ На ТВ: $title", Toast.LENGTH_SHORT).show()
                     lastAutoSend = System.currentTimeMillis()
                     found.clear()
+                    good.clear()
                     castButton.visibility = View.GONE
                 }
             } catch (e: Exception) {
