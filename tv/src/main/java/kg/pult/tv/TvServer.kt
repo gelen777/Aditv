@@ -109,6 +109,8 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 JSONObject()
                     .put("app", "PultTV")
                     .put("version", 1)
+                    .put("versionCode", BuildConfig.VERSION_CODE)
+                    .put("versionName", BuildConfig.VERSION_NAME)
                     .put("name", deviceName(ctx))
                     .put("accessibility", RemoteAccessibilityService.instance != null)
             )
@@ -182,6 +184,25 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 if (files.isNullOrEmpty()) return error(Response.Status.NOT_FOUND, "APK не получен")
                 Installer.install(ctx, files, deleteAfter = true)
                 ok(JSONObject().put("canInstall", Installer.canInstall(ctx)))
+            }
+
+            "/update" -> {
+                // Phone asked the TV to update itself from the internet.
+                Thread {
+                    try {
+                        val r = Updater.check()
+                        if (Updater.isNewer(r)) {
+                            Installer.lastMessage = "Скачиваю обновление ${r.name}…"
+                            val f = Updater.download(ctx, "PultTV-tv.apk")
+                            Installer.install(ctx, listOf(f), deleteAfter = true)
+                        } else {
+                            Installer.lastMessage = "На ТВ уже последняя версия"
+                        }
+                    } catch (e: Exception) {
+                        Installer.lastMessage = "Ошибка обновления: ${e.message}"
+                    }
+                }.start()
+                ok()
             }
 
             "/installstatus" -> ok(JSONObject().put("message", Installer.lastMessage))

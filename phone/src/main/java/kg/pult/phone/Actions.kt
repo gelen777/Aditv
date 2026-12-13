@@ -31,6 +31,8 @@ object AppState {
     var transfer by mutableStateOf<Transfer?>(null)
     var shared by mutableStateOf<List<Uri>>(emptyList())
     var tab by mutableIntStateOf(0)
+    var update by mutableStateOf<Updater.Remote?>(null)
+    var tvVersion by mutableIntStateOf(0)
 
     val client: TvClient? get() = tv?.let { TvClient(it) }
 
@@ -153,7 +155,7 @@ object Actions {
         }
     }
 
-    private fun sendApkFiles(client: TvClient, title: String, files: List<File>) {
+    fun sendApkFiles(client: TvClient, title: String, files: List<File>) {
         val group = UUID.randomUUID().toString()
         val total = files.sumOf { it.length() }
         var before = 0L
@@ -181,6 +183,32 @@ object Actions {
             "На ТВ нужно разрешить установку для PultTV. Откройте окно на ТВ и включите разрешение."
         }
         AppState.tab = 0
+    }
+
+    /** Downloads the new phone app and opens the Android install window. */
+    fun updatePhone(c: Context) {
+        try {
+            val f = Updater.download(c, "PultTV-phone.apk") { d, t ->
+                AppState.transfer = Transfer("Обновление пульта", d, t)
+            }
+            AppState.transfer = null
+            Installer.install(c, listOf(f), deleteAfter = true)
+        } finally {
+            AppState.transfer = null
+        }
+    }
+
+    /** Downloads the new TV app on the phone and sends it to the TV for installation. */
+    fun updateTv(c: Context, client: TvClient) {
+        val f = try {
+            Updater.download(c, "PultTV-tv.apk") { d, t ->
+                AppState.transfer = Transfer("Скачиваю обновление для ТВ", d, t)
+            }
+        } finally {
+            AppState.transfer = null
+        }
+        sendApkFiles(client, "Обновление PultTV на ТВ", listOf(f))
+        f.delete()
     }
 
     fun loadApps(c: Context): List<AppItem> {

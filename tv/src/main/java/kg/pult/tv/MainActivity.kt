@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
         var accOn by remember { mutableStateOf(false) }
         var canInstall by remember { mutableStateOf(true) }
         var ip by remember { mutableStateOf<String?>(null) }
+        var updateMsg by remember { mutableStateOf("") }
         val firstFocus = remember { FocusRequester() }
 
         LaunchedEffect(tick) {
@@ -106,7 +107,8 @@ class MainActivity : ComponentActivity() {
                 accOn = RemoteAccessibilityService.instance != null
                 canInstall = Installer.canInstall(this@MainActivity)
                 ip = TvServer.localIp()
-                delay(3000)
+                if (Installer.lastMessage.isNotBlank()) updateMsg = Installer.lastMessage
+                delay(1000)
             }
         }
         LaunchedEffect(Unit) {
@@ -138,12 +140,37 @@ class MainActivity : ComponentActivity() {
                     highlight = !accOn
                 ) { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
 
+                TvButton("⟳ Обновить (версия ${BuildConfig.VERSION_NAME})") {
+                    updateMsg = "Проверяю обновления…"
+                    Thread {
+                        val m = try {
+                            val r = Updater.check()
+                            if (Updater.isNewer(r)) {
+                                Installer.lastMessage = "Скачиваю версию ${r.name}…"
+                                val f = Updater.download(this@MainActivity, "PultTV-tv.apk") { d, t ->
+                                    Installer.lastMessage = if (t > 0) "Скачиваю ${r.name}: ${d * 100 / t}%" else "Скачиваю ${r.name}…"
+                                }
+                                Installer.install(this@MainActivity, listOf(f), deleteAfter = true)
+                                "Подтвердите установку на экране"
+                            } else {
+                                "У вас последняя версия"
+                            }
+                        } catch (e: Exception) {
+                            "Ошибка обновления: ${e.message}"
+                        }
+                        Installer.lastMessage = m
+                    }.start()
+                }
+
                 if (Build.VERSION.SDK_INT >= 26) {
                     TvButton(
                         if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
                         highlight = !canInstall
                     ) { openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true) }
                 }
+            }
+            if (updateMsg.isNotBlank()) {
+                Text(updateMsg, color = Color(0xFF93C5FD), fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
             }
             if (!accOn) {
                 Text(

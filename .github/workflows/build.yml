@@ -11,6 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v5
 
@@ -31,18 +33,31 @@ jobs:
           mkdir out
           cp phone/build/outputs/apk/debug/phone-debug.apk out/PultTV-phone.apk
           cp tv/build/outputs/apk/debug/tv-debug.apk out/PultTV-tv.apk
+          echo "{\"versionCode\": $GITHUB_RUN_NUMBER, \"versionName\": \"1.0.$GITHUB_RUN_NUMBER\"}" > out/version.json
+          cat out/version.json
 
       - uses: actions/upload-artifact@v4
         with:
           name: PultTV-apk
-          path: out/*.apk
+          path: out/*
 
       - name: Опубликовать в Releases (ссылка для скачивания)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/*.apk \
-            --title "PultTV — последняя сборка" \
+          gh release create latest out/* \
+            --title "PultTV 1.0.$GITHUB_RUN_NUMBER" \
             --notes "PultTV-phone.apk — на телефон. PultTV-tv.apk — на телевизор." \
             --target "${{ github.sha }}"
+
+      # Public copy for the in-app "Update" button (the code repo is private).
+      - name: Опубликовать в Aditv-releases (для кнопки «Обновить»)
+        if: env.RELEASES_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release delete latest -R gelen777/Aditv-releases --yes --cleanup-tag || true
+          gh release create latest out/* -R gelen777/Aditv-releases \
+            --title "PultTV 1.0.$GITHUB_RUN_NUMBER" \
+            --notes "PultTV-phone.apk — на телефон. PultTV-tv.apk — на телевизор."

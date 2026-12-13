@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Version number = GitHub build number, so every new build is a newer version.
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+
 android {
     namespace = "kg.pult.phone"
     compileSdk = 35
@@ -12,8 +15,12 @@ android {
         applicationId = "kg.pult.phone"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
+        buildConfigField(
+            "String", "UPDATE_BASE",
+            "\"https://github.com/gelen777/Aditv-releases/releases/download/latest/\""
+        )
     }
 
     signingConfigs {
@@ -40,6 +47,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

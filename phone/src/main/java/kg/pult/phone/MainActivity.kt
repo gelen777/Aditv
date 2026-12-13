@@ -173,6 +173,11 @@ fun App() {
         LaunchedEffect(Unit) { perm.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
+    LaunchedEffect(Unit) {
+        val r = withContext(Dispatchers.IO) { runCatching { Updater.check() }.getOrNull() }
+        if (r != null) AppState.update = r
+    }
+
     val tv = AppState.tv
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
@@ -194,10 +199,15 @@ fun App() {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tv == null) {
-                ConnectScreen()
+                Column(Modifier.fillMaxSize()) {
+                    UpdateBanner()
+                    AppState.transfer?.let { TransferBar(it) }
+                    Box(Modifier.weight(1f)) { ConnectScreen() }
+                }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     TvHeader(tv)
+                    UpdateBanner()
                     AppState.transfer?.let { TransferBar(it) }
                     Box(Modifier.weight(1f)) {
                         when (AppState.tab) {
@@ -220,7 +230,10 @@ fun TvHeader(tv: Tv) {
     LaunchedEffect(tv) {
         while (true) {
             val info = withContext(Dispatchers.IO) { runCatching { TvClient(tv).get("/info") }.getOrNull() }
-            if (info != null) AppState.accessibilityOn = info.optBoolean("accessibility", true)
+            if (info != null) {
+                AppState.accessibilityOn = info.optBoolean("accessibility", true)
+                AppState.tvVersion = info.optInt("versionCode", 0)
+            }
             delay(5000)
         }
     }
@@ -230,6 +243,7 @@ fun TvHeader(tv: Tv) {
                 Text("📺 ${tv.name}", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 1)
                 Text(tv.host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            CheckUpdatesButton()
             TextButton(onClick = { AppState.forget(ctx) }) { Text("Сменить") }
         }
         if (!AppState.accessibilityOn) {
@@ -247,6 +261,63 @@ fun TransferBar(t: Transfer) {
         val f = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
         Text("Передача: ${t.title} — ${(f * 100).toInt()}%  (${humanSize(t.done)} из ${humanSize(t.total)})", fontSize = 13.sp, maxLines = 2)
         LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+    }
+}
+
+// ---------------------------------------------------------------- Updates
+
+@Composable
+fun CheckUpdatesButton() {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    TextButton(enabled = !busy, onClick = {
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Updater.check() } }
+            busy = false
+            r.onSuccess {
+                AppState.update = it
+                val tvOld = AppState.tv != null && AppState.tvVersion in 1 until it.code
+                if (!Updater.isNewer(it) && !tvOld) {
+                    AppState.message = "У вас последняя версия (${BuildConfig.VERSION_NAME})"
+                }
+            }.onFailure { AppState.message = it.message ?: "Не удалось проверить обновления" }
+        }
+    }) { Text(if (busy) "…" else "⟳ Обновить") }
+}
+
+@Composable
+fun UpdateBanner() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val r = AppState.update ?: return
+    val phoneOld = Updater.isNewer(r)
+    val tvOld = AppState.tv != null && AppState.tvVersion in 1 until r.code
+    if (!phoneOld && !tvOld) return
+    val busy = AppState.transfer != null
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Доступна новая версия ${r.name}", fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (phoneOld) {
+                    Button(enabled = !busy, onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            try { Actions.updatePhone(ctx) } catch (e: Exception) {
+                                AppState.message = "Ошибка обновления: ${e.message}"
+                            }
+                        }
+                    }) { Text("Обновить телефон") }
+                }
+                if (tvOld) {
+                    Button(enabled = !busy, onClick = {
+                        scope.tv { Actions.updateTv(ctx, it) }
+                    }) { Text("Обновить ТВ") }
+                }
+            }
+            if (phoneOld) {
+                Text("Телефон: ${BuildConfig.VERSION_NAME} → ${r.name}", fontSize = 12.sp)
+            }
+        }
     }
 }
 
