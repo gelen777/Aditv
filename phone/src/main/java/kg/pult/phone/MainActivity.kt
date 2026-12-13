@@ -281,6 +281,38 @@ fun App() {
         }
     }
     ShareDialog()
+    CrashDialog()
+}
+
+/** After a crash: shows what happened, with a button to copy it for the developer. */
+@Composable
+fun CrashDialog() {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(ctx.getSharedPreferences("crash", 0).getString("text", null)) }
+    val t = text ?: return
+    fun clear() {
+        ctx.getSharedPreferences("crash", 0).edit().clear().apply()
+        text = null
+    }
+    AlertDialog(
+        onDismissRequest = { clear() },
+        title = { Text("Прошлый раз приложение закрылось с ошибкой") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Скопируйте и отправьте этот текст разработчику — по нему ошибку исправят.", fontSize = 13.sp)
+                Text(t, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("PultTV error", t))
+                AppState.message = "Текст ошибки скопирован"
+                clear()
+            }) { Text("Скопировать") }
+        },
+        dismissButton = { TextButton(onClick = { clear() }) { Text("Закрыть") } }
+    )
 }
 
 @Composable
@@ -591,43 +623,55 @@ fun CastScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // ---- Online cinemas → TV (choose a film like in the app, it plays on the TV)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("📺 Онлайн-кинотеатр на ТВ", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "1) Нажмите сервис  2) выберите фильм или серию и нажмите ▶  3) видео само откроется на ТВ. " +
+                        "ТВ только показывает видео — не тормозит, а телефоном можно пользоваться.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                var sitesTick by remember { mutableStateOf(0) }
+                val sites = remember(sitesTick, AppState.visible) { Actions.sites(ctx) }
+                sites.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { site ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(64.dp)
+                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp))
+                                    .pointerInput(site.url) {
+                                        detectTapGestures(
+                                            onTap = { BrowserActivity.open(ctx, site.url) },
+                                            onLongPress = {
+                                                Actions.removeSite(ctx, site.url)
+                                                sitesTick++
+                                                AppState.message = "«${site.name}» убрано из списка"
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "🎬 ${site.name}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                OutlinedButton(onClick = { BrowserActivity.open(ctx, null) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("＋ Другой сайт (кнопка ★ в браузере добавит его сюда)")
+                }
+            }
+        }
+
         Button(onClick = { pick.launch(arrayOf("video/*", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Text("🎬 Выбрать фильм на телефоне", fontSize = 17.sp)
         }
-        Button(
-            onClick = { BrowserActivity.open(ctx, null) },
-            modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) { Text("🌐 Браузер: найти видео на сайте → ТВ", fontSize = 16.sp) }
-        // Quick sites (bookmarks): tap — open in PultTV browser, long press — delete
-        var sitesTick by remember { mutableStateOf(0) }
-        val sites = remember(sitesTick, AppState.visible) { Actions.sites(ctx) }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            sites.forEach { site ->
-                Box(
-                    Modifier
-                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(16.dp))
-                        .pointerInput(site.url) {
-                            detectTapGestures(
-                                onTap = { BrowserActivity.open(ctx, site.url) },
-                                onLongPress = {
-                                    Actions.removeSite(ctx, site.url)
-                                    sitesTick++
-                                    AppState.message = "Закладка «${site.name}» удалена"
-                                }
-                            )
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) { Text("🌐 ${site.name}", fontSize = 14.sp) }
-            }
-        }
-        Text(
-            "Откройте сайт (Kodik, аниме-сайты, онлайн-кинотеатры), включите серию — появится кнопка «▶ На ТВ». " +
-                "Из любого браузера: «Поделиться» → PultTV Пульт.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         Text(
             "Фильм не копируется целиком: ТВ проигрывает его прямо с телефона по Wi-Fi. Не выключайте Wi-Fi на телефоне во время просмотра.",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant

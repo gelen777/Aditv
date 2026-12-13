@@ -387,9 +387,13 @@ class BrowserActivity : Activity() {
         status.visibility = View.VISIBLE
         status.text = "Проверяю найденные видео…"
         castButton.isEnabled = false
+        // Headers are read from the page here (WebView may only be used on the main thread).
+        val headers = list.map { headersFor(it) }
         thread {
             val options = VideoProbe.sort(
-                list.flatMap { f -> VideoProbe.probe(f.url, f.referer, f.origin, headersFor(f)) }
+                list.flatMapIndexed { i, f ->
+                    try { VideoProbe.probe(f.url, f.referer, f.origin, headers[i]) } catch (e: Exception) { emptyList() }
+                }
             )
             runOnUiThread {
                 status.visibility = View.GONE
