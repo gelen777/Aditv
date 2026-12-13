@@ -202,6 +202,48 @@ fun ScreenTab() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // ---- Watch any phone app on the TV
+        Text("📺 Смотреть приложение на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Выберите приложение — его экран со звуком пойдёт на ТВ, и оно сразу откроется. Выберите фильм и смотрите на ТВ. " +
+                "Остановить — красная кнопка ⏹ или уведомление.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (MirrorService.running) {
+            Button(onClick = { MirrorService.stop(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("⏹ Остановить показ на ТВ") }
+        }
+        val phoneApps by produceState<List<AppItem>?>(null) {
+            value = withContext(Dispatchers.IO) { runCatching { Actions.loadApps(ctx) }.getOrDefault(emptyList()) }
+        }
+        val appsList = phoneApps
+        if (appsList == null) {
+            Text("Загружаю приложения…", fontSize = 13.sp)
+        } else {
+            appsList.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { app ->
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .pointerInput(app.pkg) {
+                                    detectTapGestures(onTap = {
+                                        if (AppState.tv == null) AppState.message = "Сначала выберите телевизор"
+                                        else MirrorStartActivity.watchApp(ctx, app.pkg)
+                                    })
+                                }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AppIcon(app.pkg)
+                            Text(app.label, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center)
+                        }
+                    }
+                    repeat(4 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+        HorizontalDivider()
+
         Text("Экран телефона на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
 
         // Floating button over all apps

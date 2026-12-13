@@ -195,6 +195,15 @@ class FloatingButtonService : Service() {
 /** Invisible screen: asks Android for screen capture (and sound) and starts showing on the TV. */
 class MirrorStartActivity : Activity() {
 
+    companion object {
+        /** Show [pkg] on the TV: start screen sharing, then open that app. */
+        fun watchApp(c: Context, pkg: String?) {
+            val i = Intent(c, MirrorStartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (pkg != null) i.putExtra("launch", pkg)
+            c.startActivity(i)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 29 &&
@@ -228,6 +237,13 @@ class MirrorStartActivity : Activity() {
             try {
                 MirrorService.start(this, resultCode, data, tv)
                 Toast.makeText(this, "📺 Показываю на ТВ", Toast.LENGTH_SHORT).show()
+                // Opened from "watch an app on the TV": start that app now and keep the ⏹ button handy.
+                intent.getStringExtra("launch")?.let { pkg ->
+                    if (FloatingButtonService.canShow(this) && !FloatingButtonService.running) FloatingButtonService.start(this)
+                    packageManager.getLaunchIntentForPackage(pkg)?.let {
+                        startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
             } catch (e: Exception) {
                 Toast.makeText(this, "Не удалось начать: ${e.message}", Toast.LENGTH_LONG).show()
             }

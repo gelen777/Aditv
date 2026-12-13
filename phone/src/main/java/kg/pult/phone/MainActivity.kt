@@ -683,6 +683,9 @@ fun CastScreen() {
                 OutlinedButton(onClick = { BrowserActivity.open(ctx, null) }, modifier = Modifier.fillMaxWidth()) {
                     Text("＋ Другой сайт (кнопка ★ в браузере добавит его сюда)")
                 }
+                Button(onClick = { AppState.tab = 1 }, modifier = Modifier.fillMaxWidth()) {
+                    Text("📱 Выбрать приложение (Etnomedia, Sakura…) → на ТВ")
+                }
             }
         }
 
