@@ -99,9 +99,9 @@ object Actions {
         val p = if (needRelay) relayParams(client, params) else params
         val r = client.get("/play", p + ("player" to AppState.tvPlayer))
         if (r.optBoolean("justMissing")) offerJustPlayer(client)
-        // If the TV still cannot open the link itself — retry through the phone automatically.
-        if (p === params && !phoneUrl && url.startsWith("http") && r.optString("player") == "pultv") {
-            Thread({ retryViaPhoneIfFails(client, params) }, "play-watch").start()
+        // Watch the TV player: if it cannot open the video — retry through the phone, then explain.
+        if (!phoneUrl && url.startsWith("http") && r.optString("player") == "pultv") {
+            Thread({ retryViaPhoneIfFails(client, params, alreadyRelayed = p !== params) }, "play-watch").start()
         }
     }
 
@@ -149,18 +149,27 @@ object Actions {
         return params - "headers" + ("url" to relayed)
     }
 
-    private fun retryViaPhoneIfFails(client: TvClient, params: Map<String, String>) {
-        repeat(15) {
+    private fun retryViaPhoneIfFails(client: TvClient, params: Map<String, String>, alreadyRelayed: Boolean) {
+        var relayed = alreadyRelayed
+        var waited = 0
+        while (waited < 20) {
             Thread.sleep(1000)
+            waited++
             val st = try { client.get("/status") } catch (e: Exception) { return }
             if (st.optBoolean("playing")) return
             val err = st.optString("error")
-            if (err.isNotBlank()) {
-                AppState.message = "ТВ не открыл ссылку сам — передаю видео через телефон (не выключайте Wi-Fi на телефоне)"
-                val p = relayParams(client, params)
-                client.get("/play", p + ("player" to "pultv"))
-                return
+            if (err.isBlank()) continue
+            if (!relayed) {
+                relayed = true
+                waited = 0
+                AppState.message = "$err. Передаю видео через телефон (не выключайте Wi-Fi на телефоне)…"
+                client.get("/play", relayParams(client, params) + ("player" to "pultv"))
+                Thread.sleep(1500)
+                continue
             }
+            AppState.message = "$err. Сайт не отдаёт это видео на ТВ. Попробуйте другое качество или озвучку в списке, " +
+                "либо вкладку «Экран» (кнопка 📺)."
+            return
         }
     }
 

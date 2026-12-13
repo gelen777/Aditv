@@ -89,21 +89,41 @@ class PlayerActivity : Activity() {
                 .build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    // Find the real reason (e.g. SSL certificate, server refused, 403…).
+                    // Find the real reason: HTTP code and server, SSL, connection…
                     var c: Throwable? = error
                     var root = ""
+                    var http = 0
+                    var host = ""
                     while (c != null) {
+                        if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                            http = c.responseCode
+                            host = c.dataSpec.uri.host.orEmpty()
+                        } else if (c is androidx.media3.datasource.HttpDataSource.HttpDataSourceException && host.isEmpty()) {
+                            host = c.dataSpec.uri.host.orEmpty()
+                        }
                         root = c.javaClass.simpleName + (c.message?.let { ": " + it.take(80) } ?: "")
                         c = c.cause
                     }
-                    PlayerControl.lastError = error.errorCodeName + " | " + root
-                    val hint = when {
-                        root.contains("SSL", true) || root.contains("Certificate", true) -> "ТВ не доверяет сайту (старые сертификаты) — пробую через телефон"
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Сайт не отдаёт видео ТВ (доступ запрещён) — пробую через телефон"
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "ТВ не может подключиться к сайту — пробую через телефон"
-                        else -> "Ошибка видео: ${error.errorCodeName}"
+                    val viaPhone = (url ?: "").contains(":8766/")
+                    val where = if (viaPhone) "через телефон" else "напрямую"
+                    val reason = when {
+                        http > 0 -> "сервер ответил ошибкой $http" + (if (host.isNotEmpty()) " ($host)" else "")
+                        root.contains("SSL", true) || root.contains("Certificate", true) -> "ТВ не доверяет сайту (сертификаты)"
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                            "нет связи с сервером" + (if (host.isNotEmpty()) " ($host)" else "")
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> "это не видео (возможно, реклама)"
+                        error.errorCode in 4000..4999 -> "ТВ не поддерживает формат этого видео"
+                        else -> error.errorCodeName
                     }
-                    Toast.makeText(this@PlayerActivity, hint, Toast.LENGTH_LONG).show()
+                    PlayerControl.lastError = "Не открылось ($where): $reason"
+                    PlayerControl.lastErrorViaPhone = viaPhone
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "Не открылось ($where): $reason" + if (!viaPhone && error.errorCode < 4000) " — пробую через телефон…" else "",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             })
             player = p
@@ -175,6 +195,7 @@ object PlayerControl {
     @Volatile private var view: PlayerView? = null
     @Volatile var title: String = ""
     @Volatile var lastError: String = ""
+    @Volatile var lastErrorViaPhone: Boolean = false
     @Volatile var isForeground: Boolean = false
 
     val isActive: Boolean get() = player != null
