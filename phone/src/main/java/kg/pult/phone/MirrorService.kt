@@ -106,6 +106,7 @@ class MirrorService : Service() {
         stopping = false
         finished = false
         running = true
+        Quiet.on(this)
 
         Thread({
             try {
@@ -142,7 +143,12 @@ class MirrorService : Service() {
             .setContentIntent(stopIntent)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= 30 && audioAllowed()) {
+            startForeground(
+                3, n,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else if (Build.VERSION.SDK_INT >= 29) {
             startForeground(3, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(3, n)
@@ -182,6 +188,12 @@ class MirrorService : Service() {
         val socket = connect(tv)
         socket.tcpNoDelay = true
         val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
+        val lock = Any()
+        // Sound: captured from apps playing on the phone (Android 10+), sent as raw PCM.
+        val audio = if (Build.VERSION.SDK_INT >= 29 && audioAllowed()) startAudio(p, out, lock) else null
+        if (audio == null && Build.VERSION.SDK_INT < 29) {
+            AppState.message = "Звук на ТВ доступен с Android 10. Изображение передаётся."
+        }
         val dpi = resources.displayMetrics.densityDpi
         var vd: VirtualDisplay? = null
         var chunk = ByteArray(1 shl 18)
@@ -190,8 +202,10 @@ class MirrorService : Service() {
             while (!stopping) {
                 val (w, h) = size
                 // Tell the TV the picture size (changes when the phone is rotated).
-                out.writeByte(2); out.writeInt(8); out.writeLong(0); out.writeInt(w); out.writeInt(h)
-                out.flush()
+                synchronized(lock) {
+                    out.writeByte(2); out.writeInt(8); out.writeLong(0); out.writeInt(w); out.writeInt(h)
+                    out.flush()
+                }
 
                 val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -230,11 +244,13 @@ class MirrorService : Service() {
                                 buf.limit(info.offset + info.size)
                                 buf.get(chunk, 0, info.size)
                                 val type = if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) 1 else 0
-                                out.writeByte(type)
-                                out.writeInt(info.size)
-                                out.writeLong(info.presentationTimeUs)
-                                out.write(chunk, 0, info.size)
-                                out.flush()
+                                synchronized(lock) {
+                                    out.writeByte(type)
+                                    out.writeInt(info.size)
+                                    out.writeLong(info.presentationTimeUs)
+                                    out.write(chunk, 0, info.size)
+                                    out.flush()
+                                }
                             }
                             enc.releaseOutputBuffer(idx, false)
                         }
@@ -256,8 +272,71 @@ class MirrorService : Service() {
                 }
             }
         } finally {
+            audio?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
             try { vd?.release() } catch (_: Exception) {}
             try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun audioAllowed(): Boolean =
+        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Captures what apps play (films, YouTube, games) and streams it to the TV.
+     * Packet type 4 = audio format (rate, channels), type 3 = PCM 16-bit chunk.
+     * Some apps forbid capturing their sound — then the TV stays silent for them.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startAudio(p: MediaProjection, out: DataOutputStream, lock: Any): android.media.AudioRecord? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return try {
+            val rate = 48_000
+            val cfg = android.media.AudioPlaybackCaptureConfiguration.Builder(p)
+                .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(android.media.AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(android.media.AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = android.media.AudioFormat.Builder()
+                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate)
+                .setChannelMask(android.media.AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+            val minBuf = android.media.AudioRecord.getMinBufferSize(
+                rate, android.media.AudioFormat.CHANNEL_IN_STEREO, android.media.AudioFormat.ENCODING_PCM_16BIT
+            )
+            val rec = android.media.AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minBuf * 2, 16_384))
+                .setAudioPlaybackCaptureConfig(cfg)
+                .build()
+            if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return null
+            }
+            synchronized(lock) {
+                out.writeByte(4); out.writeInt(8); out.writeLong(0); out.writeInt(rate); out.writeInt(2)
+                out.flush()
+            }
+            rec.startRecording()
+            Thread({
+                val buf = ByteArray(3840) // 20 ms of 48 kHz stereo 16-bit
+                try {
+                    while (!stopping) {
+                        val n = rec.read(buf, 0, buf.size)
+                        if (n <= 0) { if (n < 0) break else continue }
+                        synchronized(lock) {
+                            out.writeByte(3); out.writeInt(n); out.writeLong(0); out.write(buf, 0, n)
+                            out.flush()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "audio stopped", e)
+                }
+            }, "mirror-audio").start()
+            rec
+        } catch (e: Exception) {
+            Log.w(TAG, "no audio capture", e)
+            null
         }
     }
 
@@ -266,6 +345,7 @@ class MirrorService : Service() {
         finished = true
         stopping = true
         running = false
+        Quiet.off(this)
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else {
@@ -273,5 +353,40 @@ class MirrorService : Service() {
             stopForeground(true)
         }
         stopSelf()
+    }
+}
+
+/**
+ * "Hide notifications": turns on Do Not Disturb (alarms only) while the screen is shown on the TV,
+ * so pop-up notifications do not appear on the big screen. Restores the previous mode afterwards.
+ */
+object Quiet {
+    private var previous = -1
+
+    fun enabled(c: Context) = c.getSharedPreferences("pult", Context.MODE_PRIVATE).getBoolean("quiet", true)
+    fun setEnabled(c: Context, v: Boolean) =
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putBoolean("quiet", v).apply()
+
+    fun hasAccess(c: Context): Boolean =
+        c.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+    fun on(c: Context) {
+        if (!enabled(c) || !hasAccess(c)) return
+        val nm = c.getSystemService(NotificationManager::class.java)
+        try {
+            previous = nm.currentInterruptionFilter
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
+        } catch (_: Exception) {
+            previous = -1
+        }
+    }
+
+    fun off(c: Context) {
+        if (previous == -1) return
+        try {
+            c.getSystemService(NotificationManager::class.java).setInterruptionFilter(previous)
+        } catch (_: Exception) {
+        }
+        previous = -1
     }
 }

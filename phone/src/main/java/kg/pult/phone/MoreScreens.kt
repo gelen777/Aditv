@@ -1,6 +1,11 @@
 package kg.pult.phone
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
 import android.view.HapticFeedbackConstants
@@ -33,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -174,6 +180,19 @@ fun ScreenTab() {
             AppState.message = "Показ экрана отменён"
         }
     }
+    fun launchCapture() {
+        val mpm = ctx.getSystemService(MediaProjectionManager::class.java)
+        capture.launch(mpm.createScreenCaptureIntent())
+    }
+    // Sound permission is asked first (Android calls it "record audio" — it captures app sound only).
+    val audioPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) AppState.message = "Без разрешения звук останется на телефоне"
+        launchCapture()
+    }
+    var quiet by remember { mutableStateOf(Quiet.enabled(ctx)) }
+    var quietAccess by remember { mutableStateOf(Quiet.hasAccess(ctx)) }
+    LaunchedEffect(AppState.visible) { quietAccess = Quiet.hasAccess(ctx) }
+
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.tv { Actions.showPhotos(ctx, it, uris) }
     }
@@ -193,19 +212,54 @@ fun ScreenTab() {
                 onClick = {
                     if (AppState.tv == null) {
                         AppState.message = "Сначала выберите телевизор"
+                    } else if (Build.VERSION.SDK_INT >= 29 &&
+                        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        audioPerm.launch(Manifest.permission.RECORD_AUDIO)
                     } else {
-                        val mpm = ctx.getSystemService(MediaProjectionManager::class.java)
-                        capture.launch(mpm.createScreenCaptureIntent())
+                        launchCapture()
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) { Text("📱 Показать экран телефона на ТВ", fontSize = 17.sp) }
         }
         Text(
-            "Всё, что на экране телефона, появится на ТВ: игры, приложения, сайты. " +
-                "Поверните телефон — картинка на ТВ повернётся. Звук пока остаётся на телефоне. " +
-                "Для фильмов лучше вкладка «Кино» — там качество выше и звук на ТВ.",
+            "Всё, что на экране телефона, появится на ТВ вместе со звуком (Android 10+). " +
+                "Поверните телефон — картинка на ТВ повернётся. " +
+                "Некоторые онлайн-кинотеатры запрещают передавать свой звук и изображение — тогда на ТВ будет тишина или чёрный экран.",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        // Hide notifications on the TV
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Скрывать уведомления", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "На время показа включается «Не беспокоить» — всплывающие уведомления не попадут на ТВ. Будильники работают.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = quiet, onCheckedChange = { quiet = it; Quiet.setEnabled(ctx, it) })
+        }
+        if (quiet && !quietAccess) {
+            OutlinedButton(onClick = {
+                try {
+                    ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                } catch (_: Exception) {
+                }
+            }) { Text("Разрешить «Не беспокоить» для PultTV Пульт") }
+        }
+
+        Text(
+            "Совет (Android 14+): в окне «Начать трансляцию» выберите «Одно приложение» и откройте фильм — " +
+                "на ТВ попадёт только он, без уведомлений и других приложений.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            "Показ экрана работает, пока приложение открыто на телефоне — так устроен Android. " +
+                "Чтобы фильм шёл на ТВ, а телефоном можно было пользоваться: файл с телефона — вкладка «Кино»; " +
+                "YouTube — «Поделиться» → PultTV Пульт (откроется в YouTube на ТВ).",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         HorizontalDivider()

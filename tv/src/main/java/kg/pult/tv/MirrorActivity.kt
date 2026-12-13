@@ -59,6 +59,53 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
     @Volatile private var closing = false
+    private val sound = Sound()
+
+    /**
+     * Plays the phone's sound. Chunks go through a small queue to a separate thread,
+     * so audio never slows the picture; if the queue overflows, the oldest sound is dropped (keeps lip-sync).
+     */
+    private class Sound {
+        private val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(25)
+        @Volatile private var track: android.media.AudioTrack? = null
+        @Volatile private var running = false
+
+        fun start(rate: Int, channels: Int) {
+            stop()
+            val ch = if (channels == 1) android.media.AudioFormat.CHANNEL_OUT_MONO else android.media.AudioFormat.CHANNEL_OUT_STEREO
+            val min = android.media.AudioTrack.getMinBufferSize(rate, ch, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            @Suppress("DEPRECATION")
+            val t = android.media.AudioTrack(
+                android.media.AudioManager.STREAM_MUSIC, rate, ch,
+                android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, 16_384),
+                android.media.AudioTrack.MODE_STREAM
+            )
+            if (t.state != android.media.AudioTrack.STATE_INITIALIZED) { t.release(); return }
+            t.play()
+            track = t
+            running = true
+            queue.clear()
+            Thread({
+                while (running) {
+                    val chunk = try { queue.poll(200, TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { null } ?: continue
+                    try { t.write(chunk, 0, chunk.size) } catch (_: Exception) { break }
+                }
+            }, "mirror-sound").start()
+        }
+
+        fun push(data: ByteArray, len: Int) {
+            if (!running) return
+            val copy = data.copyOf(len)
+            while (!queue.offer(copy)) queue.poll()
+        }
+
+        fun stop() {
+            running = false
+            queue.clear()
+            track?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+            track = null
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +178,11 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
                             codec = createDecoder(w, h)
                             main.post { fit(w, h) }
                         }
+                        4 -> {
+                            val bb = ByteBuffer.wrap(buf, 0, 8)
+                            sound.start(bb.int, bb.int)
+                        }
+                        3 -> sound.push(buf, len)
                         0, 1 -> {
                             val c = codec ?: continue
                             queue(c, buf, len, pts, if (type == 1) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0, info)
@@ -140,6 +192,7 @@ class MirrorActivity : Activity(), SurfaceHolder.Callback {
                 }
             } finally {
                 codec?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+                sound.stop()
             }
         } catch (e: Exception) {
             if (!closing) Log.w(TAG, "mirror ended", e)
