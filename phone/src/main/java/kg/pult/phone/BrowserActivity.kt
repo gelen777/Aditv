@@ -107,7 +107,7 @@ class BrowserActivity : Activity() {
     private fun addCandidate(u: String, referer: String?) {
         if (!u.startsWith("http") || found.any { it.url == u }) return
         val isYt = u.contains("youtube.com/watch")
-        if (!isYt && (!MEDIA.containsMatchIn(u) || SKIP.containsMatchIn(u))) return
+        if (!isYt && !VideoProbe.looksLikeVideo(u)) return
         found.add(Found(u, referer, null))
         showCast()
         if (autoMode) schedulePresent()
@@ -317,7 +317,7 @@ class BrowserActivity : Activity() {
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
-                if (MEDIA.containsMatchIn(u) && !SKIP.containsMatchIn(u) && found.none { it.url == u }) {
+                if (VideoProbe.looksLikeVideo(u) && found.none { it.url == u }) {
                     val h = request.requestHeaders
                     val ref = h["Referer"] ?: h["referer"]
                     val origin = h["Origin"] ?: h["origin"]
@@ -369,25 +369,71 @@ class BrowserActivity : Activity() {
         castButton.text = if (found.size > 1) "▶ На ТВ (${found.size})" else "▶ На ТВ"
     }
 
+    private fun headersFor(f: Found): LinkedHashMap<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = web.settings.userAgentString
+        val ref = f.referer ?: web.url
+        if (!ref.isNullOrBlank()) headers["Referer"] = ref
+        val origin = f.origin ?: ref?.let { Uri.parse(it) }?.let { "${it.scheme}://${it.host}" }
+        if (!origin.isNullOrBlank()) headers["Origin"] = origin
+        CookieManager.getInstance().getCookie(f.url)?.let { if (it.isNotBlank()) headers["Cookie"] = it }
+        return headers
+    }
+
+    /** Checks every found link (removes ads, finds quality/duration/size) and shows a clear list. */
     private fun chooseAndCast() {
         val list = found.toList()
         if (list.isEmpty()) return
-        // Prefer the main playlist (master m3u8 / mp4) — usually the first one the player asks for.
-        if (list.size == 1) { cast(list[0]); return }
-        val names = list.map { f ->
-            val q = Regex("(\\d{3,4})p").find(f.url)?.value ?: ""
-            val kind = when {
-                f.url.contains("youtube.com/watch") -> "YouTube"
-                f.url.contains(".m3u8", true) -> "HLS"
-                f.url.contains(".mpd", true) -> "DASH"
-                else -> "Видео"
+        status.visibility = View.VISIBLE
+        status.text = "Проверяю найденные видео…"
+        castButton.isEnabled = false
+        thread {
+            val options = VideoProbe.sort(
+                list.flatMap { f -> VideoProbe.probe(f.url, f.referer, f.origin, headersFor(f)) }
+            )
+            runOnUiThread {
+                status.visibility = View.GONE
+                castButton.isEnabled = true
+                when (options.size) {
+                    0 -> Toast.makeText(
+                        this, "Это была реклама — настоящее видео ещё не запущено. Пропустите рекламу и включите серию.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    1 -> cast(options[0])
+                    else -> showChoice(options)
+                }
             }
-            "$kind $q · " + (Uri.parse(f.url).host ?: "") + "\n" + f.url.takeLast(60)
-        }.toTypedArray()
+        }
+    }
+
+    private fun showChoice(options: List<VideoProbe.Option>) {
+        val dp = resources.displayMetrics.density
+        val items = options.map { o ->
+            val t = android.text.SpannableStringBuilder()
+            val start = t.length
+            t.append(o.title())
+            t.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, t.length, 0)
+            t.setSpan(android.text.style.RelativeSizeSpan(1.1f), start, t.length, 0)
+            t.append("\n")
+            val s2 = t.length
+            t.append(o.subtitle())
+            t.setSpan(android.text.style.ForegroundColorSpan(Color.GRAY), s2, t.length, 0)
+            t.setSpan(android.text.style.RelativeSizeSpan(0.85f), s2, t.length, 0)
+            if (o.durationSec in 1..299) {
+                t.append("  · короткое — возможно, реклама")
+            }
+            t
+        }.toTypedArray<CharSequence>()
         AlertDialog.Builder(this)
-            .setTitle("Найдено видео: ${list.size}. Какое показать на ТВ?")
-            .setItems(names) { _, i -> cast(list[i]) }
+            .setTitle("Выберите видео для ТВ")
+            .setItems(items) { _, i -> cast(options[i]) }
+            .setNegativeButton("Отмена", null)
             .show()
+            .listView?.apply { dividerHeight = (1 * dp).toInt() }
+    }
+
+    private fun cast(o: VideoProbe.Option) {
+        cast(Found(o.url, o.referer, o.origin))
     }
 
     private fun cast(f: Found) {
@@ -404,13 +450,7 @@ class BrowserActivity : Activity() {
             }
             return
         }
-        val headers = LinkedHashMap<String, String>()
-        headers["User-Agent"] = web.settings.userAgentString
-        val ref = f.referer ?: web.url
-        if (!ref.isNullOrBlank()) headers["Referer"] = ref
-        val origin = f.origin ?: ref?.let { Uri.parse(it) }?.let { "${it.scheme}://${it.host}" }
-        if (!origin.isNullOrBlank()) headers["Origin"] = origin
-        CookieManager.getInstance().getCookie(f.url)?.let { if (it.isNotBlank()) headers["Cookie"] = it }
+        val headers = headersFor(f)
         val title = web.title?.takeIf { it.isNotBlank() } ?: "Видео"
         val mime = when {
             f.url.contains(".m3u8", true) -> "application/x-mpegURL"
