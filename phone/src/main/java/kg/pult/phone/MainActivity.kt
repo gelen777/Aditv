@@ -12,6 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -592,6 +596,31 @@ fun CastScreen() {
             onClick = { BrowserActivity.open(ctx, null) },
             modifier = Modifier.fillMaxWidth().height(56.dp)
         ) { Text("🌐 Браузер: найти видео на сайте → ТВ", fontSize = 16.sp) }
+        // Quick sites (bookmarks): tap — open in PultTV browser, long press — delete
+        var sitesTick by remember { mutableStateOf(0) }
+        val sites = remember(sitesTick, AppState.visible) { Actions.sites(ctx) }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            sites.forEach { site ->
+                Box(
+                    Modifier
+                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(16.dp))
+                        .pointerInput(site.url) {
+                            detectTapGestures(
+                                onTap = { BrowserActivity.open(ctx, site.url) },
+                                onLongPress = {
+                                    Actions.removeSite(ctx, site.url)
+                                    sitesTick++
+                                    AppState.message = "Закладка «${site.name}» удалена"
+                                }
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) { Text("🌐 ${site.name}", fontSize = 14.sp) }
+            }
+        }
         Text(
             "Откройте сайт (Kodik, аниме-сайты, онлайн-кинотеатры), включите серию — появится кнопка «▶ На ТВ». " +
                 "Из любого браузера: «Поделиться» → PultTV Пульт.",
@@ -755,7 +784,8 @@ fun AppsScreen() {
             modifier = Modifier.fillMaxWidth()
         ) { Text("📦 Выбрать APK-файл и установить на ТВ") }
         Text(
-            "Или отправьте приложение, которое уже стоит на телефоне. Не все телефонные приложения работают на ТВ.",
+            "«Открыть на ТВ» — приложение запустится на телевизоре (если его там нет — PultTV перешлёт и установит). " +
+                "Так можно смотреть приложения без кнопки трансляции (Etnomedia и др.). Не все телефонные приложения работают на ТВ.",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
@@ -784,8 +814,8 @@ fun AppsScreen() {
                         }
                         OutlinedButton(
                             enabled = AppState.transfer == null,
-                            onClick = { scope.tv { Actions.sendApp(it, app) } }
-                        ) { Text("На ТВ") }
+                            onClick = { scope.tv { Actions.openAppOnTv(it, app) } }
+                        ) { Text("Открыть на ТВ") }
                     }
                 }
             }

@@ -213,8 +213,54 @@ object Actions {
     }
 
     /** Sends an installed app (all of its APK parts) and starts installation on the TV. */
+    /**
+     * "Open on TV": if the TV already has this app — start it; otherwise send it from the phone,
+     * install and start. Then control it with the remote / touchpad.
+     */
+    fun openAppOnTv(client: TvClient, app: AppItem) {
+        val arr = client.get("/apps").optJSONArray("apps")
+        val onTv = arr != null && (0 until arr.length()).any { arr.getJSONObject(it).optString("pkg") == app.pkg }
+        if (!onTv) {
+            AppState.message = "На ТВ нет «${app.label}» — отправляю и устанавливаю…"
+            if (!sendApkFiles(client, app.label, app.files.map { File(it) })) return
+            Thread.sleep(1500)
+        }
+        client.get("/launch", mapOf("pkg" to app.pkg))
+        AppState.message = "«${app.label}» открыто на ТВ. Управляйте с вкладки «Пульт» (кнопки или 🖱 тачпад)."
+        AppState.tab = 0
+    }
+
     fun sendApp(client: TvClient, app: AppItem) {
         sendApkFiles(client, app.label, app.files.map { File(it) })
+    }
+
+    // ------------------------------------------------------------ bookmarks for the PultTV browser
+
+    data class Site(val name: String, val url: String)
+
+    private val builtInSites = listOf(Site("Etnomedia", "https://etnomedia.kg"))
+
+    fun sites(c: Context): List<Site> {
+        val raw = c.getSharedPreferences("pult", Context.MODE_PRIVATE).getString("sites", "") ?: ""
+        val saved = raw.lines().mapNotNull { l ->
+            val i = l.indexOf('\t')
+            if (i <= 0) null else Site(l.substring(0, i), l.substring(i + 1))
+        }
+        return builtInSites + saved.filter { s -> builtInSites.none { it.url == s.url } }
+    }
+
+    fun addSite(c: Context, name: String, url: String) {
+        val list = sites(c).filter { s -> builtInSites.none { it.url == s.url } && s.url != url } + Site(name.take(30), url)
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit()
+            .putString("sites", list.takeLast(20).joinToString("\n") { it.name.replace('\t', ' ').replace('\n', ' ') + "\t" + it.url })
+            .apply()
+    }
+
+    fun removeSite(c: Context, url: String) {
+        val list = sites(c).filter { s -> builtInSites.none { it.url == s.url } && s.url != url }
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit()
+            .putString("sites", list.joinToString("\n") { it.name + "\t" + it.url })
+            .apply()
     }
 
     fun sendApkFile(c: Context, client: TvClient, uri: Uri) {
@@ -236,7 +282,7 @@ object Actions {
         }
     }
 
-    fun sendApkFiles(client: TvClient, title: String, files: List<File>) {
+    fun sendApkFiles(client: TvClient, title: String, files: List<File>): Boolean {
         val group = UUID.randomUUID().toString()
         val total = files.sumOf { it.length() }
         var before = 0L
@@ -252,7 +298,7 @@ object Actions {
                 before += f.length()
             }
             reportSpeed(total, started)
-            finishInstall(client, group)
+            return finishInstall(client, group)
         } finally {
             AppState.transfer = null
         }
@@ -269,17 +315,17 @@ object Actions {
         }
     }
 
-    private fun finishInstall(client: TvClient, group: String) {
+    private fun finishInstall(client: TvClient, group: String): Boolean {
         val r = client.get("/apk/install", mapOf("group" to group), timeoutMs = 180_000)
         AppState.tab = 0
-        watchInstall(client, r.optInt("seq", -1))
+        return watchInstall(client, r.optInt("seq", -1))
     }
 
     /**
      * Follows the installation on the TV and shows each step on the phone
      * (opened window, installed, or the real reason of an error).
      */
-    fun watchInstall(client: TvClient, seq: Int) {
+    fun watchInstall(client: TvClient, seq: Int): Boolean {
         var lastMsg = ""
         val until = System.currentTimeMillis() + 5 * 60_000
         while (System.currentTimeMillis() < until) {
@@ -291,7 +337,7 @@ object Actions {
             if (seq > 0 && st.optInt("seq") == 0 && st.optString("state") == "IDLE") {
                 // PultTV on the TV restarted: it has just updated itself.
                 AppState.message = "PultTV на ТВ обновлён ✓"
-                return
+                return true
             }
             if (seq >= 0 && st.optInt("seq") != seq) continue
             val msg = st.optString("message")
@@ -300,9 +346,11 @@ object Actions {
                 lastMsg = msg
             }
             when (st.optString("state")) {
-                "DONE", "ERROR" -> return
+                "DONE" -> return true
+                "ERROR" -> return false
             }
         }
+        return false
     }
 
     /**

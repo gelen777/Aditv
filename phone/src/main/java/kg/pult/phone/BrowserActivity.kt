@@ -84,6 +84,15 @@ class BrowserActivity : Activity() {
         }
         bar.addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Button(this).apply { text = "→"; setOnClickListener { go(address.text.toString()) } })
+        bar.addView(Button(this).apply {
+            text = "★"
+            setOnClickListener {
+                val u = web.url ?: return@setOnClickListener
+                val name = web.title?.takeIf { it.isNotBlank() } ?: (Uri.parse(u).host ?: u)
+                Actions.addSite(this@BrowserActivity, name, u)
+                Toast.makeText(this@BrowserActivity, "Добавлено в быстрые сайты (вкладка «Кино»)", Toast.LENGTH_SHORT).show()
+            }
+        })
         root.addView(bar)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
