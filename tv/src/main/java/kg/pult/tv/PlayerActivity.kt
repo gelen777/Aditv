@@ -89,7 +89,21 @@ class PlayerActivity : Activity() {
                 .build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(this@PlayerActivity, "Ошибка видео: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    // Find the real reason (e.g. SSL certificate, server refused, 403…).
+                    var c: Throwable? = error
+                    var root = ""
+                    while (c != null) {
+                        root = c.javaClass.simpleName + (c.message?.let { ": " + it.take(80) } ?: "")
+                        c = c.cause
+                    }
+                    PlayerControl.lastError = error.errorCodeName + " | " + root
+                    val hint = when {
+                        root.contains("SSL", true) || root.contains("Certificate", true) -> "ТВ не доверяет сайту (старые сертификаты) — пробую через телефон"
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Сайт не отдаёт видео ТВ (доступ запрещён) — пробую через телефон"
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "ТВ не может подключиться к сайту — пробую через телефон"
+                        else -> "Ошибка видео: ${error.errorCodeName}"
+                    }
+                    Toast.makeText(this@PlayerActivity, hint, Toast.LENGTH_LONG).show()
                 }
             })
             player = p
@@ -103,6 +117,7 @@ class PlayerActivity : Activity() {
     private fun load(p: ExoPlayer) {
         val u = url ?: return
         PlayerControl.title = title
+        PlayerControl.lastError = ""
         val builder = MediaItem.Builder()
             .setUri(u)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
@@ -159,6 +174,7 @@ object PlayerControl {
     @Volatile private var activity: Activity? = null
     @Volatile private var view: PlayerView? = null
     @Volatile var title: String = ""
+    @Volatile var lastError: String = ""
     @Volatile var isForeground: Boolean = false
 
     val isActive: Boolean get() = player != null
@@ -200,6 +216,7 @@ object PlayerControl {
                     .put("position", it.currentPosition)
                     .put("duration", if (it.duration == C.TIME_UNSET) 0 else it.duration)
                     .put("title", title)
+                    .put("error", lastError)
             }
             latch.countDown()
         }

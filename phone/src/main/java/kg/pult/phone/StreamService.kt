@@ -34,7 +34,73 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         return token
     }
 
+    // ------------------------------------------------------------ relay ("через телефон")
+
+    /** Headers to use for each relayed site (Referer, Cookie, User-Agent…). */
+    private val relays = ConcurrentHashMap<String, Map<String, String>>()
+
+    fun registerRelay(headers: Map<String, String>): String {
+        val token = UUID.randomUUID().toString().replace("-", "")
+        relays[token] = headers
+        return token
+    }
+
+    /**
+     * The phone downloads the video for the TV: old TVs cannot open many HTTPS sites,
+     * and some sites only answer with the right headers. HLS playlists are rewritten so that
+     * every segment also goes through the phone.
+     */
+    private fun relay(s: IHTTPSession): Response {
+        val token = s.uri.removePrefix("/r/").substringBefore('/')
+        val headers = relays[token] ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
+        val target = s.parameters["u"]?.firstOrNull()
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "")
+        val conn = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        s.headers["range"]?.let { conn.setRequestProperty("Range", it) }
+        val code = conn.responseCode
+        val type = conn.contentType ?: "application/octet-stream"
+        val stream = if (code >= 400) conn.errorStream else conn.inputStream
+        val status = Response.Status.lookup(code) ?: Response.Status.OK
+        val isPlaylist = type.contains("mpegurl", true) || target.substringBefore('?').endsWith(".m3u8", true) ||
+            target.substringBefore('?').endsWith(".m3u", true)
+        if (isPlaylist && code < 400 && stream != null) {
+            val base = conn.url.toString()
+            val host = s.headers["host"] ?: "127.0.0.1:$STREAM_PORT"
+            fun via(u: String): String {
+                val abs = try { java.net.URL(java.net.URL(base), u).toString() } catch (e: Exception) { u }
+                return "http://$host/r/$token?u=" + java.net.URLEncoder.encode(abs, "UTF-8")
+            }
+            val text = stream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val out = text.lines().joinToString("\n") { line ->
+                val t = line.trim()
+                when {
+                    t.isEmpty() -> line
+                    t.startsWith("#") -> Regex("URI=\"([^\"]+)\"").replace(line) { m -> "URI=\"" + via(m.groupValues[1]) + "\"" }
+                    else -> via(t)
+                }
+            }
+            return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", out)
+        }
+        val len = conn.contentLengthLong
+        val r = if (stream == null) newFixedLengthResponse(status, type, "")
+        else if (len >= 0) newFixedLengthResponse(status, type, stream, len)
+        else newChunkedResponse(status, type, stream)
+        conn.getHeaderField("Content-Range")?.let { r.addHeader("Content-Range", it) }
+        r.addHeader("Accept-Ranges", "bytes")
+        return r
+    }
+
     override fun serve(s: IHTTPSession): Response {
+        if (s.uri.startsWith("/r/")) {
+            return try { relay(s) } catch (e: Exception) {
+                newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, e.toString())
+            }
+        }
         val token = s.uri.removePrefix("/v/").substringBefore('/')
         val item = items[token]
             ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "not found")

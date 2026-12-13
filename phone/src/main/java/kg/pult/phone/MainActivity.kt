@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppState.appContext = applicationContext
         if (AppState.tv == null) AppState.tv = AppState.load(this)
         handleShare(intent)
         setContent {
@@ -292,6 +293,7 @@ fun TvHeader(tv: Tv) {
             if (info != null) {
                 AppState.accessibilityOn = info.optBoolean("accessibility", true)
                 AppState.tvVersion = info.optInt("versionCode", 0)
+                AppState.tvSdk = info.optInt("sdk", 0)
             }
             delay(5000)
         }

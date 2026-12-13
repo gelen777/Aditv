@@ -111,6 +111,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
             "/info" -> ok(
                 JSONObject()
                     .put("justPlayer", ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER))
+                    .put("sdk", Build.VERSION.SDK_INT)
                     .put("app", "PultTV")
                     .put("version", 1)
                     .put("versionCode", BuildConfig.VERSION_CODE)

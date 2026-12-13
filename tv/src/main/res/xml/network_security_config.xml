@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Old TV boxes (Android 7) have outdated root certificates and cannot open many modern HTTPS sites.
+  PultTV adds a fresh set of trusted roots (Mozilla) on top of the system ones.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/extra_cas" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

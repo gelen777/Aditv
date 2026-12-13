@@ -44,6 +44,9 @@ object AppState {
     var touchpad by mutableStateOf(false)
     /** Player on the TV: "just" (Just Player), "pultv" (built-in), "ask" (choose on the TV). */
     var tvPlayer by mutableStateOf("just")
+    /** Android version of the TV (from /info): old ones need the phone relay for HTTPS. */
+    @Volatile var tvSdk = 0
+    @Volatile var appContext: Context? = null
     val tvIcons = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
 
     val client: TvClient? get() = tv?.let { TvClient(it) }
@@ -82,9 +85,53 @@ object Actions {
 
     /** Sends a video to the TV with the chosen player and reports what happened. */
     private fun play(client: TvClient, params: Map<String, String>) {
-        val r = client.get("/play", params + ("player" to AppState.tvPlayer))
+        val url = params["url"].orEmpty()
+        val phoneUrl = url.contains(":$STREAM_PORT/")
+        if (AppState.tvSdk == 0) AppState.tvSdk = try { client.get("/info").optInt("sdk", 0) } catch (e: Exception) { 0 }
+        // Old TVs (Android 7 and older) cannot open many HTTPS sites — go through the phone right away.
+        val p = if (!phoneUrl && url.startsWith("https") && AppState.tvSdk in 1..25) relayParams(client, params) else params
+        val r = client.get("/play", p + ("player" to AppState.tvPlayer))
         if (r.optBoolean("justMissing")) {
             AppState.message = "На ТВ нет Just Player — открыл во встроенном плеере. Установите Just Player на ТВ (вкладка «Прилож.»)."
+        }
+        // If the TV still cannot open the link itself — retry through the phone automatically.
+        if (p === params && !phoneUrl && url.startsWith("http") && r.optString("player") == "pultv") {
+            Thread({ retryViaPhoneIfFails(client, params) }, "play-watch").start()
+        }
+    }
+
+    private fun relayParams(client: TvClient, params: Map<String, String>): Map<String, String> {
+        val c = AppState.appContext ?: return params
+        val headers = LinkedHashMap<String, String>()
+        params["headers"]?.let { h ->
+            try {
+                val j = org.json.JSONObject(h)
+                j.keys().forEach { k -> headers[k] = j.optString(k) }
+            } catch (_: Exception) {
+            }
+        }
+        if (headers.keys.none { it.equals("User-Agent", true) }) {
+            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36"
+        }
+        val server = StreamService.ensureServer(c)
+        val token = server.registerRelay(headers)
+        val ip = client.phoneIp()
+        val relayed = "http://$ip:$STREAM_PORT/r/$token?u=" + java.net.URLEncoder.encode(params["url"].orEmpty(), "UTF-8")
+        return params - "headers" + ("url" to relayed)
+    }
+
+    private fun retryViaPhoneIfFails(client: TvClient, params: Map<String, String>) {
+        repeat(15) {
+            Thread.sleep(1000)
+            val st = try { client.get("/status") } catch (e: Exception) { return }
+            if (st.optBoolean("playing")) return
+            val err = st.optString("error")
+            if (err.isNotBlank()) {
+                AppState.message = "ТВ не открыл ссылку сам — передаю видео через телефон (не выключайте Wi-Fi на телефоне)"
+                val p = relayParams(client, params)
+                client.get("/play", p + ("player" to "pultv"))
+                return
+            }
         }
     }
 
