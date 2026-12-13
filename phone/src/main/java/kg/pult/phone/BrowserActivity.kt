@@ -69,6 +69,8 @@ class BrowserActivity : Activity() {
     private var presentScheduled = false
     /** Send to the TV as soon as a video starts on the site (no button needed). */
     @Volatile private var autoSend = true
+    /** Ad blocker on/off (on by default). */
+    @Volatile private var adBlock = true
     private var autoSendScheduled = false
     private var lastAutoSend = 0L
     private var searchStarted = 0L
@@ -253,6 +255,22 @@ class BrowserActivity : Activity() {
                 ).show()
             }
         })
+        adBlock = getSharedPreferences("pult", MODE_PRIVATE).getBoolean("adBlock", true)
+        bar.addView(Button(this).apply {
+            fun label() { text = if (adBlock) "🛡" else "🛡✕" }
+            label()
+            setOnClickListener {
+                adBlock = !adBlock
+                getSharedPreferences("pult", MODE_PRIVATE).edit().putBoolean("adBlock", adBlock).apply()
+                label()
+                Toast.makeText(
+                    this@BrowserActivity,
+                    if (adBlock) "Реклама вырезается (заблокировано: ${AdBlock.blocked})" else "Блокировка рекламы выключена",
+                    Toast.LENGTH_SHORT
+                ).show()
+                web.reload()
+            }
+        })
         bar.addView(Button(this).apply {
             text = "★"
             setOnClickListener {
@@ -262,6 +280,11 @@ class BrowserActivity : Activity() {
                 Toast.makeText(this@BrowserActivity, "Добавлено в быстрые сайты (вкладка «Кино»)", Toast.LENGTH_SHORT).show()
             }
         })
+        // Compact buttons so the address field stays wide.
+        for (i in 0 until bar.childCount) (bar.getChildAt(i) as? Button)?.apply {
+            minWidth = 0; minimumWidth = 0
+            setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+        }
         root.addView(bar)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
@@ -301,7 +324,8 @@ class BrowserActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
             loadWithOverviewMode = true
             useWideViewPort = true
-            setSupportMultipleWindows(false) // blocks pop-up ads
+            setSupportMultipleWindows(true) // pop-up windows are refused in onCreateWindow
+            javaScriptCanOpenWindowsAutomatically = false
         }
         web.addJavascriptInterface(PageBridge(), "PultJs")
         // Run the video finder inside embedded players too (Kodik etc.), not only on the page itself.
@@ -322,11 +346,14 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (adBlock) view.evaluateJavascript(AdBlock.CSS_JS, null)
                 scan()
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
+                // Ad blocker: ads and ad videos in players are simply not loaded.
+                if (adBlock && AdBlock.isAd(u)) return AdBlock.empty()
                 if (VideoProbe.looksLikeVideo(u) && found.none { it.url == u } && u !in checked) {
                     val h = request.requestHeaders
                     val ref = h["Referer"] ?: h["referer"]
@@ -342,6 +369,12 @@ class BrowserActivity : Activity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            // Pop-up / pop-under ads: never open new windows.
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+                if (adBlock) AdBlock.blocked++
+                return false
+            }
+
             override fun onProgressChanged(view: WebView, p: Int) {
                 progress.progress = p
                 progress.visibility = if (p >= 100) View.INVISIBLE else View.VISIBLE
