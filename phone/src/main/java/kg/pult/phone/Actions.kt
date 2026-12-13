@@ -178,13 +178,40 @@ object Actions {
     }
 
     private fun finishInstall(client: TvClient, group: String) {
+        AppState.message = "Файл передан, ТВ готовит установку…"
         val r = client.get("/apk/install", mapOf("group" to group), timeoutMs = 180_000)
-        AppState.message = if (r.optBoolean("canInstall", true)) {
-            "Готово. На ТВ появится окно — нажмите «Установить» (стрелки и OK на пульте)."
-        } else {
-            "На ТВ нужно разрешить установку для PultTV. Откройте окно на ТВ и включите разрешение."
-        }
         AppState.tab = 0
+        watchInstall(client, r.optInt("seq", -1))
+    }
+
+    /**
+     * Follows the installation on the TV and shows each step on the phone
+     * (opened window, installed, or the real reason of an error).
+     */
+    fun watchInstall(client: TvClient, seq: Int) {
+        var lastMsg = ""
+        val until = System.currentTimeMillis() + 5 * 60_000
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(1500)
+            val st = try { client.get("/installstatus") } catch (e: Exception) {
+                // The TV app itself may restart while it is being updated.
+                continue
+            }
+            if (seq > 0 && st.optInt("seq") == 0 && st.optString("state") == "IDLE") {
+                // PultTV on the TV restarted: it has just updated itself.
+                AppState.message = "PultTV на ТВ обновлён ✓"
+                return
+            }
+            if (seq >= 0 && st.optInt("seq") != seq) continue
+            val msg = st.optString("message")
+            if (msg.isNotBlank() && msg != lastMsg) {
+                AppState.message = msg
+                lastMsg = msg
+            }
+            when (st.optString("state")) {
+                "DONE", "ERROR" -> return
+            }
+        }
     }
 
     /** Downloads the new phone app and opens the Android install window. */

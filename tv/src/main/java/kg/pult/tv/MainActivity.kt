@@ -64,10 +64,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         visible.value = true
+        MainActivityState.visible = true
+        // If an install is waiting for confirmation, show it now (allowed: we are on screen).
+        if (Installer.pendingConfirm != null) Installer.showConfirm(this)
     }
 
     override fun onPause() {
         visible.value = false
+        MainActivityState.visible = false
         super.onPause()
     }
 
@@ -106,6 +110,7 @@ class MainActivity : ComponentActivity() {
         var canInstall by remember { mutableStateOf(true) }
         var ip by remember { mutableStateOf<String?>(null) }
         var updateMsg by remember { mutableStateOf("") }
+        var pending by remember { mutableStateOf(false) }
         val firstFocus = remember { FocusRequester() }
 
         LaunchedEffect(visible) {
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
                     ip = withContext(Dispatchers.IO) { TvServer.localIp() }
                 }
                 if (Installer.lastMessage.isNotBlank()) updateMsg = Installer.lastMessage
+                pending = Installer.pendingConfirm != null
                 n++
                 delay(2000)
             }
@@ -181,6 +187,11 @@ class MainActivity : ComponentActivity() {
                         if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
                         highlight = !canInstall
                     ) { openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true) }
+                }
+            }
+            if (pending) {
+                TvButton("⚠ Подтвердить установку приложения", Modifier.padding(top = 8.dp), highlight = true) {
+                    Installer.showConfirm(this@MainActivity)
                 }
             }
             if (updateMsg.isNotBlank()) {

@@ -617,7 +617,12 @@ fun FilesScreen() {
                         Text(name, fontWeight = FontWeight.SemiBold, maxLines = 2)
                         Text(humanSize(f.optLong("size")), fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { scope.tv { it.get("/openfile", mapOf("name" to name), 180_000) } }) {
+                            TextButton(onClick = {
+                                scope.tv {
+                                    val r = it.get("/openfile", mapOf("name" to name), 180_000)
+                                    if (r.optBoolean("install")) Actions.watchInstall(it, r.optInt("seq", -1))
+                                }
+                            }) {
                                 Text(if (isApk) "Установить" else if (isMedia) "▶ Смотреть" else "Открыть на ТВ")
                             }
                             TextButton(onClick = {

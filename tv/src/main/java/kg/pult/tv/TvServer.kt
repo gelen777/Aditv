@@ -163,7 +163,10 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                     ?: return error(Response.Status.NOT_FOUND, "Файл не найден")
                 when (Storage.kind(f)) {
                     Storage.Kind.MEDIA -> PlayerActivity.start(ctx, Uri.fromFile(f).toString(), f.name)
-                    Storage.Kind.APK -> Installer.install(ctx, listOf(f), deleteAfter = false)
+                    Storage.Kind.APK -> {
+                        Installer.install(ctx, listOf(f), deleteAfter = false)
+                        return ok(JSONObject().put("seq", Installer.seq).put("install", true))
+                    }
                     Storage.Kind.OTHER -> Storage.openWithOtherApp(ctx, f)
                 }
                 ok()
@@ -183,7 +186,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name }
                 if (files.isNullOrEmpty()) return error(Response.Status.NOT_FOUND, "APK не получен")
                 Installer.install(ctx, files, deleteAfter = true)
-                ok(JSONObject().put("canInstall", Installer.canInstall(ctx)))
+                ok(JSONObject().put("canInstall", Installer.canInstall(ctx)).put("seq", Installer.seq))
             }
 
             "/update" -> {
@@ -205,7 +208,20 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok()
             }
 
-            "/installstatus" -> ok(JSONObject().put("message", Installer.lastMessage))
+            "/installstatus" -> ok(
+                JSONObject()
+                    .put("seq", Installer.seq)
+                    .put("state", Installer.state.name)
+                    .put("message", Installer.lastMessage)
+                    .put("pending", Installer.pendingConfirm != null)
+            )
+
+            "/confirm" -> {
+                // Phone asks to show the pending "Install?" window again.
+                if (Installer.pendingConfirm == null) return error(Response.Status.NOT_FOUND, "Нет установки, ожидающей подтверждения")
+                if (Installer.showConfirm(ctx)) ok()
+                else error(Response.Status.CONFLICT, "Откройте PultTV на ТВ и нажмите «Подтвердить установку»")
+            }
 
             else -> error(Response.Status.NOT_FOUND, "Неизвестная команда")
         }
