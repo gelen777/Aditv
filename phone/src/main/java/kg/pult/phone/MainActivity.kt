@@ -438,6 +438,15 @@ fun TvHeader(tv: Tv) {
                         onClick = { menu = false; AppState.journalOpen = true }
                     )
                     DropdownMenuItem(
+                        text = { Text("Скачать журнал файлом") },
+                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                        onClick = {
+                            menu = false
+                            AppState.message = "Собираю журнал…"
+                            scope.launch(Dispatchers.IO) { PultLog.saveFile(ctx.applicationContext) }
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Сменить телевизор") },
                         leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
                         onClick = { menu = false; AppState.forget(ctx) }

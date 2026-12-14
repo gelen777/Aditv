@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -260,6 +261,22 @@ fun JournalDialog(close: () -> Unit) {
                 }
                 IconButton(onClick = { askClear = true }) { Icon(Icons.Rounded.DeleteOutline, "Очистить", tint = Pal.muted) }
                 IconButton(onClick = close) { Icon(Icons.Rounded.Close, "Закрыть") }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(Pal.amber)
+                    .combinedClickableCompat {
+                        AppState.message = "Собираю журнал…"
+                        scope.launch(Dispatchers.IO) { PultLog.saveFile(ctx.applicationContext) }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Download, null, tint = Pal.onAmber)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("Скачать журнал одним файлом", color = Pal.onAmber, fontWeight = FontWeight.Bold)
+                    Text("телефон + ТВ, ошибки сверху · в «Загрузки» и «Отправить»", color = Pal.onAmber.copy(alpha = 0.75f), fontSize = 12.sp)
+                }
             }
             Segmented(
                 listOf("phone" to "Телефон", "tv" to "Телевизор"), side,

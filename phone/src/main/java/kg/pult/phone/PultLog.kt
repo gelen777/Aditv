@@ -79,17 +79,75 @@ object PultLog {
     fun phoneText(): String = lines.joinToString("\n")
 
     /** Phone journal + TV journal, copied to the clipboard. Run off the main thread. */
-    fun copyAll(c: Context) {
+    /** Phone + TV journal in one text, problems first. Run off the main thread. */
+    private fun allText(): String {
+        val phone = phoneText()
+        val tv = tvText()
         val sb = StringBuilder()
         sb.append("PultTV телефон ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.SDK_INT}, ${Build.MODEL}\n")
-        sb.append("ТВ: версия ${AppState.tvVersion}, Android ${AppState.tvSdk}, плеер на ТВ: ${AppState.tvPlayer}\n\n")
-        sb.append("=== ТЕЛЕФОН ===\n").append(phoneText()).append("\n\n=== ТВ ===\n")
-        sb.append(tvText())
-        val text = sb.toString()
+        sb.append("ТВ: версия ${AppState.tvVersion}, Android ${AppState.tvSdk}, плеер на ТВ: ${AppState.tvPlayer}\n")
+        sb.append("Сохранено: ${SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date())}\n\n")
+        val errors = phone.lines().filter { isProblem(it) }.map { "телефон  $it" } +
+            tv.lines().filter { isProblem(it) }.map { "ТВ       $it" }
+        sb.append("=== ОШИБКИ (${errors.size}) ===\n")
+        sb.append(if (errors.isEmpty()) "нет" else errors.joinToString("\n"))
+        sb.append("\n\n=== ТЕЛЕФОН ===\n").append(phone)
+        sb.append("\n\n=== ТВ ===\n").append(tv).append("\n")
+        return sb.toString()
+    }
+
+    fun copyAll(c: Context) {
+        val text = allText()
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val cm = c.getSystemService(ClipboardManager::class.java)
             cm.setPrimaryClip(ClipData.newPlainText("PultTV журнал", text))
             AppState.message = "Журнал скопирован — вставьте его в чат"
+        }
+    }
+
+    /**
+     * Saves the whole journal (phone + TV) as one .txt file: into «Загрузки» (Android 10+)
+     * and opens «Отправить», so the file can go straight to a chat. Run off the main thread.
+     */
+    fun saveFile(c: Context) {
+        val text = allText()
+        val name = "PultTV-журнал-" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date()) + ".txt"
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        var where = ""
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val v = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/PultTV")
+                }
+                val uri = c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
+                if (uri != null) {
+                    c.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    where = "Загрузки/PultTV/$name"
+                }
+            } catch (e: Exception) {
+                add("журнал не сохранился в «Загрузки»: ${e.message}")
+            }
+        }
+        val dir = File(c.cacheDir, "journal").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val f = File(dir, name)
+        f.writeBytes(bytes)
+        val shareUri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".files", f)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            AppState.message = if (where.isNotEmpty()) "Журнал сохранён: $where" else "Журнал готов — выберите, куда отправить"
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_STREAM, shareUri)
+                .putExtra(android.content.Intent.EXTRA_SUBJECT, name)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri(name, shareUri)
+            try {
+                c.startActivity(
+                    android.content.Intent.createChooser(send, "Отправить журнал").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+            }
         }
     }
 }
