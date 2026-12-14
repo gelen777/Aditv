@@ -279,6 +279,46 @@ object Actions {
         AppState.tab = 2
     }
 
+    // ------------------------------------------------------------ anime apps without a video link (Anixart…)
+
+    /** Links from apps that only describe a title (no player on the page): Anixart, Shikimori. */
+    fun isTitleOnlyLink(link: String): Boolean =
+        Regex("anixart|shikimori|shiki\\.one", RegexOption.IGNORE_CASE).containsMatchIn(Uri.parse(link).host.orEmpty())
+
+    /**
+     * Title of the anime from a shared text like «Смотри «Магическая битва» в Anixart! https://…».
+     * If the text has no title, the page itself is asked for it (og:title). Run off the main thread.
+     */
+    fun titleFromShare(text: String, link: String): String? {
+        Regex("«([^»]{2,120})»").find(text)?.let { return it.groupValues[1].trim() }
+        Regex("\"([^\"]{2,120})\"").find(text)?.let { return it.groupValues[1].trim() }
+        val rest = text.replace(link, " ")
+            .replace(Regex("(?i)(смотри(те)?|смотреть|в\\s+anixart|anixart|shikimori|онлайн|бесплатно)"), " ")
+            .replace(Regex("[!|—:•\\s]+"), " ").trim()
+        if (rest.length >= 2) return rest
+        return try {
+            val c = java.net.URL(link).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
+            val html = try { c.inputStream.bufferedReader().use { it.readText().take(200_000) } } finally { c.disconnect() }
+            val raw = Regex("<meta[^>]+property=[\"']og:title[\"'][^>]+content=[\"']([^\"']+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?: Regex("<title>([^<]+)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+            raw?.let { android.text.Html.fromHtml(it, 0).toString() }
+                ?.replace(Regex("(?i)\\s*[|—-]\\s*(anixart|shikimori).*$"), "")?.trim()?.takeIf { it.length >= 2 }
+        } catch (e: Exception) {
+            PultLog.add("название со страницы не получено: ${e.message}")
+            null
+        }
+    }
+
+    /** Opens the PultTV browser with a search for this anime / film: pick a site with a player, press ▶. */
+    fun searchToWatch(c: Context, title: String) {
+        PultLog.add("ищу, где смотреть: $title")
+        BrowserActivity.open(c, "$title смотреть онлайн")
+        AppState.message = "Выберите сайт с плеером и включите серию — видео само пойдёт на ТВ"
+    }
+
     private val mediaExt = Regex("\\.(mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|wav)(\\?|$)", RegexOption.IGNORE_CASE)
 
     fun isMediaLink(link: String) = mediaExt.containsMatchIn(link)

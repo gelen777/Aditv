@@ -104,10 +104,23 @@ class MainActivity : ComponentActivity() {
         if (uri != null) AppState.shared = listOf(uri)
         else i.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
             // A shared link (e.g. a direct .mp4 / .m3u8 URL) is played on the TV.
-            val link = Regex("https?://\\S+").find(text)?.value ?: return@let
+            PultLog.add("«Поделиться» текстом: ${text.take(300)}")
+            val link = Regex("https?://\\S+").find(text)?.value
+            if (link == null) {
+                // Only a title (e.g. copied from an anime app): find where to watch it.
+                text.trim().takeIf { it.length >= 2 }?.let { Actions.searchToWatch(this, it.take(120)) }
+                return@let
+            }
             val host = Uri.parse(link).host.orEmpty()
             val c = AppState.client
-            if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(link)) {
+            if (Actions.isTitleOnlyLink(link)) {
+                // Anixart / Shikimori give a page about the anime, not a video: search a site with a player.
+                scope.launch {
+                    val title = withContext(Dispatchers.IO) { Actions.titleFromShare(text, link) }
+                    if (title != null) Actions.searchToWatch(this@MainActivity, title)
+                    else BrowserActivity.open(this@MainActivity, link, auto = true)
+                }
+            } else if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(link)) {
                 // YouTube → YouTube app on the TV; direct video file → TV player.
                 if (c == null) { AppState.message = "Сначала подключите телевизор"; return@let }
                 scope.launch(Dispatchers.IO) {
@@ -869,7 +882,19 @@ fun CastScreen() {
     }
     fun openLink() {
         val l = link.trim()
-        if (!l.startsWith("http")) return
+        if (l.length < 2) return
+        if (!l.startsWith("http")) {
+            // A name, not a link: find where to watch it (sites with Kodik and other players).
+            Actions.searchToWatch(ctx, l)
+            return
+        }
+        if (Actions.isTitleOnlyLink(l)) {
+            scope.launch {
+                val title = withContext(Dispatchers.IO) { Actions.titleFromShare(l, l) }
+                if (title != null) Actions.searchToWatch(ctx, title) else BrowserActivity.open(ctx, l, auto = true)
+            }
+            return
+        }
         val host = Uri.parse(l).host.orEmpty()
         if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(l)) {
             scope.tv { Actions.openLink(it, l) }
@@ -944,19 +969,22 @@ fun CastScreen() {
         Hint("Выберите фильм на сайте и нажмите ▶ — он откроется на ТВ. Удержание убирает сайт, ★ в браузере добавляет.")
 
         // ---- Link
-        SectionTitle("Ссылка")
+        SectionTitle("Ссылка или название")
         OutlinedTextField(
             value = link, onValueChange = { link = it }, singleLine = true,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("YouTube, сайт с фильмом, mp4, m3u8") },
+            placeholder = { Text("Ссылка или «Магическая битва 5 серия»") },
             leadingIcon = { Icon(Icons.Rounded.Link, null) },
             trailingIcon = {
-                IconButton(enabled = link.trim().startsWith("http"), onClick = { openLink() }) {
-                    Icon(Icons.Rounded.Send, "Показать на ТВ", tint = if (link.trim().startsWith("http")) Pal.amber else Pal.muted)
+                IconButton(enabled = link.trim().length >= 2, onClick = { openLink() }) {
+                    Icon(
+                        if (link.trim().startsWith("http") || link.isBlank()) Icons.Rounded.Send else Icons.Rounded.Search,
+                        "Показать на ТВ", tint = if (link.trim().length >= 2) Pal.amber else Pal.muted
+                    )
                 }
             },
             shape = RoundedCornerShape(16.dp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { openLink() })
         )
 
@@ -968,13 +996,18 @@ fun CastScreen() {
         ) { AppState.setPlayer(ctx, it) }
         if (AppState.tvPlayer == "just") Hint("В Just Player перематывайте кнопками ⏪ ⏩ на вкладке «Пульт».")
 
-        Expandable("Как смотреть из Telegram и загрузок", Icons.Rounded.HelpOutline) {
+        Expandable("Как смотреть из Telegram, Anixart и загрузок", Icons.Rounded.HelpOutline) {
             Hint(
                 "Откройте видео → «Поделиться» или «Открыть в…» → PultTV Пульт → «Смотреть на ТВ». " +
                     "Видео идёт с телефона по Wi-Fi: телефоном можно пользоваться и даже погасить экран. Не выключайте только Wi-Fi."
             )
             Hint(
                 "Ссылку на страницу с фильмом PultTV разберёт сам: найдёт видео (и в плеерах вроде Kodik) и покажет список, если их несколько."
+            )
+            Hint(
+                "Аниме из Anixart: в Anixart нажмите «Поделиться» → PultTV Пульт. PultTV найдёт эту серию на сайтах с Kodik — " +
+                    "включите её, и видео пойдёт прямо на ТВ в полном качестве, телефон можно убрать. " +
+                    "Или просто напишите название в поле выше."
             )
         }
         VSpace(8.dp)
