@@ -29,7 +29,7 @@ class PlayerActivity : Activity() {
     companion object {
         fun start(
             c: Context, url: String, title: String?, headers: String? = null, mime: String? = null,
-            list: String? = null, start: Int = 0
+            list: String? = null, start: Int = 0, pos: Long = 0
         ) {
             val i = Intent(c, PlayerActivity::class.java)
                 .putExtra("url", url)
@@ -38,6 +38,7 @@ class PlayerActivity : Activity() {
                 .putExtra("mime", mime ?: "")
                 .putExtra("list", list ?: "")
                 .putExtra("start", start)
+                .putExtra("pos", pos)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             Ui.start(c, i)
         }
@@ -86,8 +87,49 @@ class PlayerActivity : Activity() {
         } catch (e: Exception) { emptyList() }
         if (items.isEmpty()) items = listOf(u to title)
         resumeIndex = i.getIntExtra("start", 0).coerceIn(0, items.size - 1)
-        resumePosition = 0L
+        resumePosition = i.getLongExtra("pos", 0L).coerceAtLeast(0L)
         resumePlaying = true
+    }
+
+    // ---- episodes without leaving the player: CH+/CH−, ⏭/⏮ on the remote, list on «Меню»
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val p = player
+        if (p != null && items.size > 1 && event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_MEDIA_NEXT, android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (p.hasNextMediaItem()) p.seekToNextMediaItem() else toast("Это последняя серия")
+                    return true
+                }
+                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else toast("Это первая серия")
+                    return true
+                }
+                android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_GUIDE, android.view.KeyEvent.KEYCODE_INFO -> {
+                    showEpisodes()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    /** List of all episodes over the video: pick one with OK, the video does not stop meanwhile. */
+    fun showEpisodes() {
+        val p = player ?: return
+        if (items.size < 2) return
+        val names = items.mapIndexed { n, (_, t) ->
+            (if (n == p.currentMediaItemIndex) "▶ " else "    ") + t.ifBlank { "Серия ${n + 1}" }
+        }.toTypedArray()
+        val d = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Серии · ${items.size}")
+            .setItems(names) { _, n -> player?.seekTo(n, 0) }
+            .setNegativeButton("Закрыть", null)
+            .create()
+        d.show()
+        d.listView?.setSelection(p.currentMediaItemIndex)
     }
 
     /** The player exists only while the screen is visible: decoder and memory are freed on leaving. */
@@ -111,6 +153,9 @@ class PlayerActivity : Activity() {
                     url = items.getOrNull(p.currentMediaItemIndex)?.first ?: url
                     PlayerControl.lastError = ""
                     if (items.size > 1) SeriesActivity.index = p.currentMediaItemIndex
+                    if (items.size > 1 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                        Toast.makeText(this@PlayerActivity, "Серии: CH+/CH− или ⏭/⏮, список — кнопка «Меню»", Toast.LENGTH_LONG).show()
+                    }
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && t.isNotBlank()) {
                         Toast.makeText(this@PlayerActivity, "Следующая серия: $t", Toast.LENGTH_LONG).show()
                     }
@@ -260,6 +305,7 @@ object PlayerControl {
                 "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem()
                 "prev" -> if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
                 "item" -> if (ms != null && ms in 0 until p.mediaItemCount) p.seekTo(ms.toInt(), 0)
+                "episodes" -> (activity as? PlayerActivity)?.showEpisodes()
             }
         }
     }

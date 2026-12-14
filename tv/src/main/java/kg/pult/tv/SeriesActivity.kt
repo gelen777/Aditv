@@ -54,8 +54,9 @@ class SeriesActivity : ComponentActivity() {
         @Volatile var count = 0
         @Volatile var isOpen = false
 
-        fun start(c: Context, list: String, start: Int, player: String, headers: String?, mime: String?) {
+        fun start(c: Context, list: String, start: Int, player: String, headers: String?, mime: String?, pos: Long = 0) {
             val i = Intent(c, SeriesActivity::class.java)
+                .putExtra("pos", pos)
                 .putExtra("list", list)
                 .putExtra("start", start)
                 .putExtra("player", player)
@@ -73,6 +74,8 @@ class SeriesActivity : ComponentActivity() {
     private var headers = ""
     private var mime = ""
     private var listJson = "[]"
+    /** Position to continue from, only for the first episode played after a request. */
+    private var startPos = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,23 +115,27 @@ class SeriesActivity : ComponentActivity() {
         headers = i.getStringExtra("headers").orEmpty()
         mime = i.getStringExtra("mime").orEmpty()
         current = i.getIntExtra("start", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        startPos = i.getLongExtra("pos", 0L)
         count = items.size
         index = current
     }
 
     private fun play(n: Int) {
         val (u, t) = items.getOrNull(n) ?: return
+        val pos = startPos
+        startPos = 0L
         current = n
         index = n
         TvLog.add("серия ${n + 1}/${items.size} в плеере $player: $t")
         if (player == "pultv") {
-            PlayerActivity.start(this, u, t, headers, mime, listJson, n)
+            PlayerActivity.start(this, u, t, headers, mime, listJson, n, pos)
             return
         }
         val justOk = player == "just" && ExternalPlayer.isInstalled(this, ExternalPlayer.JUST_PLAYER)
         // The type Just Player really accepts (Android 7 compares types case-sensitively).
         val i = (if (justOk) ExternalPlayer.resolvable(this, ExternalPlayer.JUST_PLAYER, u, mime) else null)
             ?: Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), "video/*")
+        if (pos > 0) i.putExtra("position", pos.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         i.putExtra("title", t)
             .putExtra(Intent.EXTRA_TITLE, t)
             .putExtra("return_result", true)
@@ -144,7 +151,7 @@ class SeriesActivity : ComponentActivity() {
         if (player == "just" && i.`package` != ExternalPlayer.JUST_PLAYER) {
             // Just Player missing or does not take this link: PultTV's own player.
             TvLog.add("Just Player не открывает эту серию — открываю во встроенном")
-            PlayerActivity.start(this, u, t, headers, mime, listJson, n)
+            PlayerActivity.start(this, u, t, headers, mime, listJson, n, pos)
             return
         }
         val launch = if (player == "just") {
@@ -158,7 +165,7 @@ class SeriesActivity : ComponentActivity() {
         } catch (e: Exception) {
             TvLog.add("плеер $player не открылся: ${e.message} — открываю во встроенном")
             player = "pultv"
-            PlayerActivity.start(this, u, t, headers, mime, listJson, n)
+            PlayerActivity.start(this, u, t, headers, mime, listJson, n, pos)
         }
     }
 

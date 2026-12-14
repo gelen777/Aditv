@@ -89,7 +89,19 @@ class MainActivity : ComponentActivity() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
+    /** App that sent the video (for the history: its name and icon). */
+    private fun noteSource(how: String) {
+        val pkg = referrer?.takeIf { it.scheme == "android-app" }?.host?.takeIf { it != packageName }
+        val name = if (pkg != null) History.appName(this, pkg) else how
+        PultLog.add("источник: $name${if (pkg != null) " ($pkg)" else ""}")
+        History.setSource(name, pkg)
+    }
+
     private fun handleShare(i: Intent?) {
+        when (i?.action) {
+            Intent.ACTION_VIEW -> noteSource("Другое приложение")
+            Intent.ACTION_SEND -> noteSource("«Поделиться»")
+        }
         if (i?.action == Intent.ACTION_VIEW) {
             handleExternalPlayer(i)
             return
@@ -290,6 +302,7 @@ fun App() {
     }
     ShareDialog()
     CrashDialog()
+    if (AppState.journalOpen) JournalDialog { AppState.journalOpen = false }
 }
 
 /** Keeps [AppState.nowPlaying] fresh: often while a video plays, rarely otherwise. */
@@ -302,6 +315,12 @@ fun NowPlayingPoller(tv: Tv?) {
             val st = if (c != null) withContext(Dispatchers.IO) { runCatching { c.get("/status") }.getOrNull() } else null
             AppState.nowPlaying = st
             st?.let {
+                if (it.optBoolean("active")) {
+                    History.progress(it.optLong("position"), it.optLong("duration"), it.optInt("index"), it.optString("title"))
+                } else if (it.optInt("seriesCount") > 1) {
+                    val n = it.optInt("seriesIndex")
+                    History.episode(n, Series.episodes.getOrNull(n)?.title)
+                }
                 if (it.optBoolean("active") && it.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
                     Series.current = it.optInt("index", Series.current)
                 } else if (it.optInt("seriesCount") == Series.episodes.size && Series.episodes.size > 1) {
@@ -414,9 +433,9 @@ fun TvHeader(tv: Tv) {
                         onClick = { menu = false; checkUpdates(scope) }
                     )
                     DropdownMenuItem(
-                        text = { Text("Скопировать журнал") },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                        onClick = { menu = false; scope.launch(Dispatchers.IO) { PultLog.copyAll(ctx.applicationContext) } }
+                        text = { Text("Журнал и ошибки") },
+                        leadingIcon = { Icon(Icons.Rounded.BugReport, null) },
+                        onClick = { menu = false; AppState.journalOpen = true }
                     )
                     DropdownMenuItem(
                         text = { Text("Сменить телевизор") },
@@ -787,9 +806,13 @@ fun TextInputDialog(onDismiss: () -> Unit, onEnter: () -> Unit) {
 fun NowPlayingBar() {
     val scope = rememberCoroutineScope()
     val st = AppState.nowPlaying ?: return
-    if (!st.optBoolean("active")) return
+    val series = Series.episodes.size > 1 &&
+        (st.optInt("count") == Series.episodes.size || st.optInt("seriesCount") == Series.episodes.size)
+    if (!st.optBoolean("active") && !series) return
     val dur = st.optLong("duration")
     val pos = st.optLong("position")
+    var list by remember { mutableStateOf(false) }
+    if (list) EpisodesDialog { list = false }
     Column(Modifier.fillMaxWidth().background(Pal.card).clickable { AppState.tab = 2 }) {
         if (dur > 0) LinearProgressIndicator(
             progress = { (pos.toFloat() / dur).coerceIn(0f, 1f) },
@@ -798,11 +821,32 @@ fun NowPlayingBar() {
         Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Movie, null, Modifier.size(20.dp), tint = Pal.amber)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(st.optString("title").ifBlank { "Видео на ТВ" }, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (dur > 0) Hint("${humanTime(pos)} / ${humanTime(dur)}")
+                val epTitle = Series.episodes.getOrNull(Series.current)?.title
+                Text(
+                    st.optString("title").ifBlank { epTitle ?: "Видео на ТВ" }, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                val info = listOfNotNull(
+                    if (series) "Серия ${Series.current + 1} из ${Series.episodes.size}" else null,
+                    if (dur > 0) "${humanTime(pos)} / ${humanTime(dur)}" else null
+                ).joinToString(" · ")
+                if (info.isNotEmpty()) Hint(info)
             }
-            IconButton(onClick = { scope.tv { it.get("/cmd", mapOf("c" to "playpause")) } }) {
-                Icon(if (st.optBoolean("playing")) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Пауза/плей")
+            if (series) {
+                IconButton(enabled = Series.hasPrev(), onClick = { scope.tv { Actions.playEpisode(it, Series.current - 1) } }) {
+                    Icon(Icons.Rounded.SkipPrevious, "Предыдущая серия")
+                }
+            }
+            if (st.optBoolean("active")) {
+                IconButton(onClick = { scope.tv { it.get("/cmd", mapOf("c" to "playpause")) } }) {
+                    Icon(if (st.optBoolean("playing")) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Пауза/плей")
+                }
+            }
+            if (series) {
+                IconButton(enabled = Series.hasNext(), onClick = { scope.tv { Actions.playEpisode(it, Series.current + 1) } }) {
+                    Icon(Icons.Rounded.SkipNext, "Следующая серия")
+                }
+                IconButton(onClick = { list = true }) { Icon(Icons.Rounded.FormatListNumbered, "Все серии") }
             }
         }
     }
@@ -916,6 +960,8 @@ fun CastScreen() {
         if (st != null && st.optBoolean("active")) NowPlayingCard(st)
 
         if (Series.episodes.size > 1) SeriesCard()
+
+        HistoryRow()
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile(Icons.Rounded.VideoLibrary, "Фильм с телефона", "из галереи и загрузок", Modifier.weight(1f), accent = true) {

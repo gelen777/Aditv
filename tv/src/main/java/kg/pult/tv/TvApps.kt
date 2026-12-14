@@ -207,11 +207,13 @@ object ExternalPlayer {
     }
 
     /** Returns false if the chosen player is not installed (caller falls back to PultTV's player). */
-    fun open(c: Context, player: String, url: String, title: String?, headersJson: String?, mime: String?): Boolean {
+    fun open(c: Context, player: String, url: String, title: String?, headersJson: String?, mime: String?, pos: Long = 0): Boolean {
         // Just Player: the type it accepts; other players: the most common type.
         val i = (if (player == "just" && isInstalled(c, JUST_PLAYER)) resolvable(c, JUST_PLAYER, url, mime) else null)
             ?: Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), typesFor(url, mime).first() ?: "video/*")
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Where to start (Just Player / MX Player understand "position" in milliseconds).
+        if (pos > 0) i.putExtra("position", pos.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         if (!title.isNullOrBlank()) {
             i.putExtra("title", title)
             i.putExtra(Intent.EXTRA_TITLE, title)

@@ -40,6 +40,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
         fun ensureStarted(c: Context) {
             if (instance?.isAlive == true) return
             val app = c.applicationContext
+            TvLog.init(app)
             val s = TvServer(app)
             try {
                 s.start(60_000, false)
@@ -128,13 +129,18 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 ok(JSONObject().put("seq", Installer.seq))
             }
 
-            "/log" -> ok(JSONObject().put("log", TvLog.text()))
+            "/log" -> {
+                if (p["clear"] == "1") TvLog.clear()
+                ok(JSONObject().put("log", TvLog.text()))
+            }
 
             "/play" -> {
                 val url = p["url"].orEmpty()
                 TvLog.add("/play плеер=${p["player"]} тип=${p["mime"]} адрес=$url")
                 if (url.isBlank()) return error(Response.Status.BAD_REQUEST, "Нет ссылки на видео")
                 val player = PlayerPref.effective(ctx, p["player"].orEmpty())
+                // Continue from the place where the user stopped (history on the phone).
+                val pos = p["pos"]?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
                 val justInstalled = ExternalPlayer.isInstalled(ctx, ExternalPlayer.JUST_PLAYER)
                 val count = try { org.json.JSONArray(p["list"].orEmpty().ifBlank { "[]" }).length() } catch (e: Exception) { 0 }
                 if (count > 1) {
@@ -144,7 +150,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                         player == "ask" -> "ask"
                         else -> "pultv"
                     }
-                    SeriesActivity.start(ctx, p["list"].orEmpty(), p["start"]?.toIntOrNull() ?: 0, sp, p["headers"], p["mime"])
+                    SeriesActivity.start(ctx, p["list"].orEmpty(), p["start"]?.toIntOrNull() ?: 0, sp, p["headers"], p["mime"], pos)
                     TvLog.add("сериал: серий $count, плеер $sp")
                     return ok(
                         JSONObject().put("player", sp).put("series", true)
@@ -152,9 +158,9 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                     )
                 }
                 val external = player != "" && player != "pultv" &&
-                    ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"])
+                    ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"], pos)
                 TvLog.add("внешний плеер открыт=$external, Just Player установлен=$justInstalled, ошибка=${ExternalPlayer.lastError}")
-                if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"], p["list"], p["start"]?.toIntOrNull() ?: 0)
+                if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"], p["list"], p["start"]?.toIntOrNull() ?: 0, pos)
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")
                         .put("justMissing", player == "just" && !justInstalled)

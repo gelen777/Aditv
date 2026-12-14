@@ -44,6 +44,7 @@ object AppState {
     var transfer by mutableStateOf<Transfer?>(null)
     var shared by mutableStateOf<List<Uri>>(emptyList())
     var tab by mutableIntStateOf(0)
+    var journalOpen by mutableStateOf(false)
     var update by mutableStateOf<Updater.Remote?>(null)
     var tvVersion by mutableIntStateOf(0)
     /** True only while the app is on screen: no polling of the TV in the background. */
@@ -94,8 +95,12 @@ object AppState {
 object Actions {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Place to start from (ms) for the next video sent — set while continuing from the history. */
+    @Volatile var resumeAt: Long = 0
+
     /** Sends a video to the TV with the chosen player and reports what happened. */
-    private fun play(client: TvClient, params: Map<String, String>) {
+    private fun play(client: TvClient, params0: Map<String, String>) {
+        val params = if (resumeAt > 0) params0 + ("pos" to resumeAt.toString()) else params0
         val url = params["url"].orEmpty()
         val phoneUrl = url.contains(":$STREAM_PORT/")
         if (AppState.tvSdk == 0) AppState.tvSdk = try { client.get("/info").optInt("sdk", 0) } catch (e: Exception) { 0 }
@@ -275,6 +280,7 @@ object Actions {
         val token = server.register(uri, p.mime, p.size)
         val ip = client.phoneIp()
         val url = "http://$ip:$STREAM_PORT/v/$token/${Uri.encode(p.name)}"
+        History.record(uri.toString(), p.name, p.mime)
         play(client, mapOf("url" to url, "title" to p.name))
         AppState.tab = 2
     }
@@ -382,6 +388,7 @@ object Actions {
                 return
             }
         }
+        History.record(url, name, mime, headers)
         val params = mutableMapOf("url" to url, "title" to name)
         if (!mime.isNullOrBlank()) params["mime"] = mime
         if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
@@ -428,6 +435,7 @@ object Actions {
         }
         val pl = server.registerPlaylist(out)
         val name = title?.takeIf { it.isNotBlank() } ?: "Видео"
+        History.record(uri.toString(), name, "application/vnd.apple.mpegurl", headers)
         PultLog.add("плейлист из приложения: ссылок $links, заголовки ${h.keys.joinToString()}, через телефон")
         play(client, mapOf("url" to "http://$ip:$STREAM_PORT/p/$pl/index.m3u8", "title" to name, "mime" to "application/vnd.apple.mpegurl"))
         AppState.tab = 2
@@ -453,6 +461,7 @@ object Actions {
         val urls = eps.map { forTv(client, it.url) }
         eps.forEachIndexed { n, e -> list.put(org.json.JSONObject().put("u", urls[n]).put("t", e.title)) }
         PultLog.add("сериал на ТВ: серий ${eps.size}, начинаю с ${pos + 1} «${ep.title}»")
+        History.record(ep.url, ep.title, list = eps.map { it.title to it.url }, idx = pos)
         play(client, mapOf("url" to urls[pos], "title" to ep.title, "list" to list.toString(), "start" to pos.toString()))
         AppState.message = "▶ ${ep.title}"
     }
@@ -470,6 +479,7 @@ object Actions {
     }
 
     fun castLink(client: TvClient, link: String) {
+        History.record(link.trim(), link.trim().substringAfterLast('/').substringBefore('?'))
         play(client, mapOf("url" to link.trim(), "title" to link.trim().substringAfterLast('/')))
     }
 

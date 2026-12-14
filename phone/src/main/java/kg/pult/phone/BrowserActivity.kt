@@ -551,6 +551,8 @@ class BrowserActivity : Activity() {
             f.url.contains(".mpd", true) -> "application/dash+xml"
             else -> null
         }
+        val page = web.url ?: pageUrl ?: ""
+        History.setSource("Браузер · " + Uri.parse(page).host.orEmpty().removePrefix("www."), null, page)
         // Pause the video on the phone so it does not play twice.
         web.evaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())", null)
         thread {
