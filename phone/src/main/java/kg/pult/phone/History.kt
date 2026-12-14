@@ -274,11 +274,12 @@ object History {
         c.readTimeout = 6000
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
         val html = try { c.inputStream.bufferedReader().use { it.readText().take(300_000) } } finally { c.disconnect() }
-        Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]+content=[\"']([^\"']+)", RegexOption.IGNORE_CASE)
+        val found = Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]+content=[\"']([^\"']+)", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)
             ?: Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']og:image", RegexOption.IGNORE_CASE)
                 .find(html)?.groupValues?.get(1)
-    }?.let { URL(URL(page), it.replace("&amp;", "&")).toString() } catch (e: Exception) { null }
+        found?.let { URL(URL(page), it.replace("&amp;", "&")).toString() }
+    } catch (e: Exception) { null }
 
     private fun download(url: String, headers: Map<String, String>): Bitmap? = try {
         val c = URL(url).openConnection() as HttpURLConnection
