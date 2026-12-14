@@ -160,10 +160,7 @@ class MainActivity : ComponentActivity() {
         if (c != null && AppState.tab == 0 &&
             (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
-            val k = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) "volup" else "voldown"
-            scope.launch(Dispatchers.IO) {
-                try { c.get("/key", mapOf("k" to k)) } catch (e: Exception) { AppState.message = AppState.friendly(e) }
-            }
+            Keys.send(if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) "volup" else "voldown")
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -338,11 +335,33 @@ fun CrashDialog() {
 fun TvHeader(tv: Tv) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // The router may give the TV a new address: look for the same TV by name and switch to it.
+    val discovery = remember {
+        Discovery(ctx) { found ->
+            val cur = AppState.tv ?: return@Discovery
+            val same = found.firstOrNull { it.name == cur.name && (it.host != cur.host || it.port != cur.port) }
+            if (same != null && !AppState.online) {
+                PultLog.add("ТВ сменил адрес: ${cur.host} → ${same.host}")
+                AppState.save(ctx, same)
+                AppState.tv = same
+                AppState.message = "Телевизор сменил адрес — переподключился"
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { discovery.stop() } }
     LaunchedEffect(tv, AppState.visible) {
         if (!AppState.visible) return@LaunchedEffect
+        var fails = 0
         while (true) {
             val info = withContext(Dispatchers.IO) { runCatching { TvClient(tv).get("/info") }.getOrNull() }
             AppState.online = info != null
+            if (info == null) {
+                fails++
+                if (fails == 2) discovery.start()
+            } else {
+                discovery.stop() // does nothing if it is not searching
+                fails = 0
+            }
             if (info != null) {
                 AppState.accessibilityOn = info.optBoolean("accessibility", true)
                 AppState.adbOn = info.optBoolean("adb", false)
@@ -597,9 +616,7 @@ fun RemoteScreen() {
     val scope = rememberCoroutineScope()
     var keyboard by remember { mutableStateOf(false) }
 
-    fun key(k: String) {
-        scope.tv { it.get("/key", mapOf("k" to k)) }
-    }
+    fun key(k: String) = Keys.send(k)
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -666,11 +683,11 @@ fun RemoteScreen() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val m = Modifier.weight(1f).height(50.dp)
             RemoteKey(m, onPress = { key("prev") }) { Icon(Icons.Rounded.SkipPrevious, "Предыдущее", tint = Pal.muted) }
-            RemoteKey(m, repeat = true, onPress = { key("rew") }) { Icon(Icons.Rounded.FastRewind, "Назад") }
+            RemoteKey(m, repeat = true, repeatMs = 350, onPress = { key("rew") }) { Icon(Icons.Rounded.FastRewind, "Назад") }
             RemoteKey(m, color = Pal.amberDeep, onPress = { key("playpause") }) {
                 Icon(Icons.Rounded.PlayArrow, "Пауза/плей", Modifier.size(28.dp), tint = Pal.amber)
             }
-            RemoteKey(m, repeat = true, onPress = { key("fwd") }) { Icon(Icons.Rounded.FastForward, "Вперёд") }
+            RemoteKey(m, repeat = true, repeatMs = 350, onPress = { key("fwd") }) { Icon(Icons.Rounded.FastForward, "Вперёд") }
             RemoteKey(m, onPress = { key("next") }) { Icon(Icons.Rounded.SkipNext, "Следующее", tint = Pal.muted) }
         }
     }

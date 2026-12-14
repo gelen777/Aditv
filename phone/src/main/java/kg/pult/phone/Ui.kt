@@ -284,6 +284,7 @@ fun RemoteKey(
     color: Color = Pal.key,
     pressedColor: Color = Pal.line,
     repeat: Boolean = false,
+    repeatMs: Long = 110,
     onPress: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -306,7 +307,7 @@ fun RemoteKey(
                         while (true) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             send()
-                            delay(110)
+                            delay(repeatMs)
                         }
                     } else null
                     tryAwaitRelease()
