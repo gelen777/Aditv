@@ -74,6 +74,15 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
     /** Headers to use for each relayed site (Referer, Cookie, User-Agent…). */
     private val relays = ConcurrentHashMap<String, Map<String, String>>()
 
+    /** HLS playlists made on the phone (from an app's local .m3u8 file), served at /p/<token>/index.m3u8. */
+    private val playlists = ConcurrentHashMap<String, String>()
+
+    fun registerPlaylist(text: String): String {
+        val token = UUID.randomUUID().toString().replace("-", "")
+        playlists[token] = text
+        return token
+    }
+
     fun registerRelay(headers: Map<String, String>): String {
         val token = UUID.randomUUID().toString().replace("-", "")
         relays[token] = headers
@@ -153,6 +162,11 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
     }
 
     override fun serve(s: IHTTPSession): Response {
+        if (s.uri.startsWith("/p/")) {
+            val text = playlists[s.uri.removePrefix("/p/").substringBefore('/')]
+                ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
+            return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", text)
+        }
         if (s.uri.startsWith("/r/")) {
             return try { relay(s) } catch (e: Exception) {
                 newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, e.toString())

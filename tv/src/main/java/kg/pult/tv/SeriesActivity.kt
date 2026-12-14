@@ -125,8 +125,11 @@ class SeriesActivity : ComponentActivity() {
             PlayerActivity.start(this, u, t, headers, mime, listJson, n)
             return
         }
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), "video/*")
-            .putExtra("title", t)
+        val justOk = player == "just" && ExternalPlayer.isInstalled(this, ExternalPlayer.JUST_PLAYER)
+        // The type Just Player really accepts (Android 7 compares types case-sensitively).
+        val i = (if (justOk) ExternalPlayer.resolvable(this, ExternalPlayer.JUST_PLAYER, u, mime) else null)
+            ?: Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), "video/*")
+        i.putExtra("title", t)
             .putExtra(Intent.EXTRA_TITLE, t)
             .putExtra("return_result", true)
         try {
@@ -138,8 +141,14 @@ class SeriesActivity : ComponentActivity() {
             }
         } catch (_: Exception) {
         }
-        val launch = if (player == "just" && ExternalPlayer.isInstalled(this, ExternalPlayer.JUST_PLAYER)) {
-            i.setPackage(ExternalPlayer.JUST_PLAYER)
+        if (player == "just" && i.`package` != ExternalPlayer.JUST_PLAYER) {
+            // Just Player missing or does not take this link: PultTV's own player.
+            TvLog.add("Just Player не открывает эту серию — открываю во встроенном")
+            PlayerActivity.start(this, u, t, headers, mime, listJson, n)
+            return
+        }
+        val launch = if (player == "just") {
+            i
         } else {
             Intent.createChooser(i, "Чем открыть видео")
         }

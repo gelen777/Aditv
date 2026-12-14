@@ -352,6 +352,9 @@ object Actions {
     fun castExternal(c: Context, client: TvClient, uri: Uri, mime: String?, title: String?, headers: Map<String, String>) {
         val scheme = uri.scheme?.lowercase()
         if (scheme == "content" || scheme == "file") {
+            // An app's own HLS playlist file (HDVideoBox and others): its video parts live on a site
+            // that wants the app's headers — the phone fetches them for the TV.
+            if (castHlsFile(c, client, uri, title, headers)) return
             cast(c, client, uri)
             return
         }
@@ -385,6 +388,51 @@ object Actions {
         play(client, params)
         AppState.tab = 2
         AppState.message = "▶ «$name» — на ТВ"
+    }
+
+    /**
+     * Plays a local .m3u8 file from another app: every link inside goes through the phone with the
+     * app's headers (User-Agent, Referer…), which also helps old TVs with HTTPS. False if it is not HLS.
+     */
+    private fun castHlsFile(c: Context, client: TvClient, uri: Uri, title: String?, headers: Map<String, String>): Boolean {
+        val text = try {
+            c.contentResolver.openInputStream(uri)?.use { inp ->
+                val head = ByteArray(7)
+                val n = inp.read(head)
+                if (n < 7 || String(head, Charsets.UTF_8) != "#EXTM3U") return false
+                "#EXTM3U" + inp.bufferedReader().readText()
+            } ?: return false
+        } catch (e: Exception) {
+            PultLog.add("плейлист из приложения не прочитан: ${e.message}")
+            return false
+        }
+        val h = LinkedHashMap(headers)
+        if (h.keys.none { it.equals("User-Agent", true) }) {
+            h["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36"
+        }
+        val server = StreamService.ensureServer(c)
+        val token = server.registerRelay(h)
+        val ip = client.phoneIp()
+        fun via(u: String): String =
+            if (u.startsWith("http://") || u.startsWith("https://"))
+                "http://$ip:$STREAM_PORT/r/$token?u=" + java.net.URLEncoder.encode(u, "UTF-8")
+            else u
+        var links = 0
+        val out = text.lines().joinToString("\n") { line ->
+            val t = line.trim()
+            when {
+                t.isEmpty() -> line
+                t.startsWith("#") -> Regex("URI=\"([^\"]+)\"").replace(line) { m -> "URI=\"" + via(m.groupValues[1]) + "\"" }
+                else -> { links++; via(t) }
+            }
+        }
+        val pl = server.registerPlaylist(out)
+        val name = title?.takeIf { it.isNotBlank() } ?: "Видео"
+        PultLog.add("плейлист из приложения: ссылок $links, заголовки ${h.keys.joinToString()}, через телефон")
+        play(client, mapOf("url" to "http://$ip:$STREAM_PORT/p/$pl/index.m3u8", "title" to name, "mime" to "application/vnd.apple.mpegurl"))
+        AppState.tab = 2
+        AppState.message = "▶ «$name» — на ТВ"
+        return true
     }
 
     /** Address the TV can open: torrent servers on the phone (127.0.0.1) go through the phone. */

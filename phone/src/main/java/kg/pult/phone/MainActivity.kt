@@ -152,6 +152,10 @@ class MainActivity : ComponentActivity() {
             var k = 0
             while (k + 1 < arr.size) { headers[arr[k]] = arr[k + 1]; k += 2 }
         }
+        // HDVideoBox and others: the User-Agent in its own field.
+        listOf("http-user-agent", "User-Agent", "user-agent").firstNotNullOfOrNull { ex?.getString(it) }
+            ?.takeIf { it.isNotBlank() && headers.keys.none { k -> k.equals("User-Agent", true) } }
+            ?.let { headers["User-Agent"] = it }
         // Android standard: Bundle of headers
         @Suppress("DEPRECATION")
         (ex?.get("android.media.intent.extra.HTTP_HEADERS") as? Bundle)?.let { b ->

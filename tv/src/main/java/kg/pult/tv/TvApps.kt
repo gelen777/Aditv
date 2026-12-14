@@ -172,21 +172,46 @@ object ExternalPlayer {
 
     fun isInstalled(c: Context, pkg: String): Boolean = try {
         @Suppress("DEPRECATION")
-        c.packageManager.getPackageInfo(pkg, 0)
-        true
+        c.packageManager.getApplicationInfo(pkg, 0).enabled
     } catch (e: Exception) {
         false
     }
 
+    /**
+     * MIME types to try for a video. Android 7 compares them case-sensitively, and players declare
+     * HLS in lower case, so "application/x-mpegURL" alone can find no player at all.
+     */
+    fun typesFor(url: String, mime: String?): List<String?> {
+        val m = mime?.trim()?.lowercase().orEmpty()
+        val hls = m.contains("mpegurl") || url.substringBefore('?').endsWith(".m3u8", true) || url.contains(".m3u8", true)
+        val dash = m.contains("dash") || url.substringBefore('?').endsWith(".mpd", true)
+        return when {
+            hls -> listOf("application/x-mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegURL", "video/*", null)
+            dash -> listOf("application/dash+xml", "video/*", null)
+            m.startsWith("video/") || m.startsWith("audio/") -> listOf(m, "video/*", null)
+            else -> listOf("video/*", null)
+        }.distinct()
+    }
+
+    /** A VIEW intent for [pkg] with the first type it really accepts, or null if it accepts none. */
+    fun resolvable(c: Context, pkg: String, url: String, mime: String?): Intent? {
+        val uri = Uri.parse(url)
+        for (t in typesFor(url, mime)) {
+            val i = Intent(Intent.ACTION_VIEW)
+            if (t != null) i.setDataAndType(uri, t) else i.data = uri
+            i.setPackage(pkg)
+            @Suppress("DEPRECATION")
+            if (c.packageManager.queryIntentActivities(i, 0).isNotEmpty()) return i
+        }
+        return null
+    }
+
     /** Returns false if the chosen player is not installed (caller falls back to PultTV's player). */
     fun open(c: Context, player: String, url: String, title: String?, headersJson: String?, mime: String?): Boolean {
-        val type = when {
-            !mime.isNullOrBlank() && (mime.startsWith("video/") || mime.startsWith("audio/") || mime.contains("mpegurl", true) || mime.contains("dash", true)) -> mime
-            url.contains(".m3u8", true) -> "application/x-mpegURL"
-            else -> "video/*"
-        }
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), type)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Just Player: the type it accepts; other players: the most common type.
+        val i = (if (player == "just" && isInstalled(c, JUST_PLAYER)) resolvable(c, JUST_PLAYER, url, mime) else null)
+            ?: Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), typesFor(url, mime).first() ?: "video/*")
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (!title.isNullOrBlank()) {
             i.putExtra("title", title)
             i.putExtra(Intent.EXTRA_TITLE, title)
@@ -222,18 +247,21 @@ object ExternalPlayer {
         return when (player) {
             "just" -> {
                 if (!isInstalled(c, JUST_PLAYER)) {
-                    // No Just Player on the TV: offer the other players instead of silently using PultTV's own.
+                    // No Just Player on the TV: play in PultTV's own player right away (the phone installs Just Player).
                     lastError = "Just Player не установлен на ТВ"
-                    return chooser()
+                    return false
+                }
+                if (i.`package` != JUST_PLAYER) {
+                    // Just Player is there but takes no such link: PultTV's own player plays it instead.
+                    lastError = "Just Player не открывает такие видео"
+                    return false
                 }
                 try {
-                    i.setPackage(JUST_PLAYER)
                     Ui.start(c, i)
                     true
                 } catch (e: Exception) {
-                    // Just Player refused the video: let the TV offer every player it has.
                     lastError = e.message ?: e.toString()
-                    chooser()
+                    false
                 }
             }
             "ask" -> chooser()
