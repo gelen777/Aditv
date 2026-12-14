@@ -177,7 +177,9 @@ class PlayerActivity : Activity() {
             // Torrent streams can wait a long time for peers before the first bytes.
             .setReadTimeoutMs(60_000)
             .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", true) })
+        // A torrent may stall for a while: retry loading many times (about a minute) before giving up.
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(15))
         val sources = items.map { (u, t) ->
             val builder = MediaItem.Builder()
                 .setUri(u)

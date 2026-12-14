@@ -104,6 +104,9 @@ object Actions {
         // special headers (Just Player cannot send Referer/Cookie itself — the phone does it).
         val needRelay = !phoneUrl && url.startsWith("http") && (
             isPhoneLocal(url) ||
+            // Torrent server on this phone, given by its Wi-Fi address (Lampa does so): go through the
+            // phone too — it reads ahead and reconnects, so pauses of the torrent do not stop the film.
+            (Series.isTorrentStream(url) && isThisPhone(client, url)) ||
             (url.startsWith("https") && AppState.tvSdk in 1..25) ||
                 (AppState.tvPlayer == "just" && !params["headers"].isNullOrBlank())
             )
@@ -157,6 +160,13 @@ object Actions {
     private fun isPhoneLocal(url: String): Boolean {
         val h = Uri.parse(url).host?.lowercase() ?: return false
         return h == "127.0.0.1" || h == "localhost" || h == "0.0.0.0" || h == "::1" || h == "[::1]"
+    }
+
+    /** The link points to this phone's own Wi-Fi address. */
+    private fun isThisPhone(client: TvClient, url: String): Boolean {
+        val h = Uri.parse(url).host?.trim('[', ']')?.lowercase() ?: return false
+        val me = try { client.phoneIp().trim('[', ']').lowercase() } catch (e: Exception) { return false }
+        return h == me
     }
 
     private fun relayParams(client: TvClient, params: Map<String, String>): Map<String, String> {
@@ -339,7 +349,9 @@ object Actions {
 
     /** Address the TV can open: torrent servers on the phone (127.0.0.1) go through the phone. */
     private fun forTv(client: TvClient, url: String): String =
-        if (isPhoneLocal(url)) relayParams(client, mapOf("url" to url))["url"] ?: url else url
+        if (isPhoneLocal(url) || (Series.isTorrentStream(url) && isThisPhone(client, url)))
+            relayParams(client, mapOf("url" to url))["url"] ?: url
+        else url
 
     /**
      * Sends the whole series to the TV starting at [pos]. PultTV's player then moves to the next

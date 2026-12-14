@@ -124,9 +124,29 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
             return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", out)
         }
         val len = conn.contentLengthLong
-        val r = if (stream == null) newFixedLengthResponse(status, type, "")
-        else if (len >= 0) newFixedLengthResponse(status, type, stream, len)
-        else newChunkedResponse(status, type, stream)
+        // Torrent servers pause while they fetch pieces and sometimes drop the connection:
+        // read ahead and reconnect, so the TV player never sees a break.
+        val steady = stream != null && code < 400 && (local || Series.isTorrentStream(target))
+        val body: InputStream? = if (steady) {
+            val start = if (code == 206) {
+                conn.getHeaderField("Content-Range")?.substringAfter("bytes ")?.substringBefore('-')?.trim()?.toLongOrNull() ?: 0L
+            } else 0L
+            val endExclusive = if (len >= 0) start + len else -1L
+            ReadAhead(stream!!, start, endExclusive) { offset ->
+                val c2 = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+                c2.instanceFollowRedirects = true
+                c2.connectTimeout = 15_000
+                c2.readTimeout = 300_000
+                headers.forEach { (k, v) -> c2.setRequestProperty(k, v) }
+                c2.setRequestProperty("Range", "bytes=$offset-" + if (endExclusive > 0) "${endExclusive - 1}" else "")
+                val rc = c2.responseCode
+                // Resume only if the server really continued from [offset].
+                if (rc == 206 || (rc == 200 && offset == 0L)) c2.inputStream else { c2.disconnect(); null }
+            }
+        } else stream
+        val r = if (body == null) newFixedLengthResponse(status, type, "")
+        else if (len >= 0) newFixedLengthResponse(status, type, body, len)
+        else newChunkedResponse(status, type, body)
         conn.getHeaderField("Content-Range")?.let { r.addHeader("Content-Range", it) }
         r.addHeader("Accept-Ranges", "bytes")
         return r
@@ -224,6 +244,104 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
     }
 }
 
+/**
+ * Reads a torrent stream ahead of the TV player (up to [LIMIT] bytes) on its own thread.
+ * When the source breaks, it reconnects from the same byte with [reopen] instead of ending the film.
+ */
+private class ReadAhead(
+    first: InputStream,
+    private var pos: Long,
+    private val endExclusive: Long,
+    private val reopen: (Long) -> InputStream?
+) : InputStream() {
+    companion object {
+        const val LIMIT = 24L * 1024 * 1024
+        const val MAX_FAILS = 40
+        private val END = ByteArray(0)
+    }
+
+    private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    private val buffered = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var closed = false
+    @Volatile private var upstream: InputStream? = null
+    private var cur: ByteArray? = null
+    private var curPos = 0
+
+    private val worker = Thread({ pump(first) }, "torrent-readahead").apply { isDaemon = true; start() }
+
+    private fun pump(first: InputStream) {
+        var input: InputStream? = first
+        var fails = 0
+        val buf = ByteArray(128 * 1024)
+        try {
+            while (!closed) {
+                if (endExclusive >= 0 && pos >= endExclusive) break
+                val inp = input ?: try { reopen(pos) } catch (e: Exception) { null }
+                if (inp == null) {
+                    if (++fails > MAX_FAILS) break
+                    Thread.sleep(1500)
+                    continue
+                }
+                input = inp
+                upstream = inp
+                val n = try { inp.read(buf) } catch (e: Exception) { -2 }
+                if (n > 0) {
+                    fails = 0
+                    pos += n
+                    queue.offer(buf.copyOf(n))
+                    // Enough read ahead: wait until the TV takes some.
+                    if (buffered.addAndGet(n.toLong()) > LIMIT) {
+                        while (!closed && buffered.get() > LIMIT / 2) Thread.sleep(50)
+                    }
+                    continue
+                }
+                if (n == -1 && endExclusive < 0) break // normal end, size unknown
+                try { inp.close() } catch (_: Exception) {}
+                input = null
+                if (closed || (endExclusive >= 0 && pos >= endExclusive)) break
+                if (++fails > MAX_FAILS) break
+                PultLog.add("торрент: поток прервался на ${pos / (1024 * 1024)} МБ, продолжаю с того же места ($fails)")
+                Thread.sleep(1000)
+            }
+        } catch (_: InterruptedException) {
+        } finally {
+            try { input?.close() } catch (_: Exception) {}
+            queue.offer(END)
+        }
+    }
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xff
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (true) {
+            val c = cur
+            if (c === END) return -1
+            if (c != null && curPos < c.size) {
+                val n = minOf(len, c.size - curPos)
+                System.arraycopy(c, curPos, b, off, n)
+                curPos += n
+                buffered.addAndGet(-n.toLong())
+                return n
+            }
+            if (closed) return -1
+            cur = queue.take()
+            curPos = 0
+        }
+    }
+
+    override fun available(): Int = buffered.get().coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+
+    override fun close() {
+        closed = true
+        worker.interrupt()
+        try { upstream?.close() } catch (_: Exception) {} // wakes a read that waits for the torrent
+    }
+}
+
 /** Keeps the phone streaming while the screen is off. */
 class StreamService : Service() {
 
@@ -254,6 +372,8 @@ class StreamService : Service() {
     }
 
     private var wifiLock: WifiManager.WifiLock? = null
+    private var fastWifiLock: WifiManager.WifiLock? = null
+    private var cpuLock: android.os.PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -294,6 +414,21 @@ class StreamService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
+            // Android 10+: keeps Wi-Fi fast and awake with the screen off.
+            if (Build.VERSION.SDK_INT >= 29) {
+                fastWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "pulttv-stream-fast").apply {
+                    setReferenceCounted(false)
+                    try { acquire() } catch (_: Exception) {}
+                }
+            }
+        }
+        // The phone must not fall asleep in the middle of a film (screen off, torrent relay).
+        if (cpuLock == null) {
+            cpuLock = getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "pulttv:stream").apply {
+                    setReferenceCounted(false)
+                    acquire(6 * 60 * 60 * 1000L) // released on stop; at most 6 hours
+                }
         }
         return START_NOT_STICKY
     }
@@ -301,6 +436,10 @@ class StreamService : Service() {
     override fun onDestroy() {
         wifiLock?.let { if (it.isHeld) it.release() }
         wifiLock = null
+        fastWifiLock?.let { if (it.isHeld) it.release() }
+        fastWifiLock = null
+        cpuLock?.let { if (it.isHeld) it.release() }
+        cpuLock = null
         super.onDestroy()
     }
 }
