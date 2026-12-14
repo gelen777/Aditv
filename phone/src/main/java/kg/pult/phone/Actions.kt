@@ -51,6 +51,10 @@ object AppState {
     var touchpad by mutableStateOf(false)
     /** Player on the TV: "just" (Just Player), "pultv" (built-in), "ask" (choose on the TV). */
     var tvPlayer by mutableStateOf("just")
+    /** What the TV's built-in player is doing (/status), polled while the app is on screen. */
+    var nowPlaying by mutableStateOf<org.json.JSONObject?>(null)
+    /** Last /info reached the TV. */
+    var online by mutableStateOf(true)
     /** Android version of the TV (from /info): old ones need the phone relay for HTTPS. */
     @Volatile var tvSdk = 0
     @Volatile var appContext: Context? = null

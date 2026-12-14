@@ -13,46 +13,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +58,7 @@ private class MouseAcc {
 }
 
 @Composable
-fun Touchpad() {
+fun Touchpad(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val acc = remember { MouseAcc() }
@@ -110,54 +90,55 @@ fun Touchpad() {
         }
     }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().height(300.dp)) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = {
-                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                scope.tv { it.get("/mouse/click") }
-                            },
-                            onLongPress = {
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                scope.tv { it.get("/mouse/click", mapOf("long" to "1")) }
-                            }
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            synchronized(acc) { acc.dx += drag.x; acc.dy += drag.y }
+    Row(modifier) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(Pal.card, RoundedCornerShape(24.dp))
+                .border(1.dp, Pal.line, RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            scope.tv { it.get("/mouse/click") }
+                        },
+                        onLongPress = {
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            scope.tv { it.get("/mouse/click", mapOf("long" to "1")) }
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        synchronized(acc) { acc.dx += drag.x; acc.dy += drag.y }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.TouchApp, null, Modifier.size(34.dp), tint = Pal.line)
                 Text(
-                    "Водите пальцем — двигается курсор на ТВ.\nНажатие — клик, долгое — долгий клик.",
-                    textAlign = TextAlign.Center, fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "Водите пальцем — двигается курсор\nНажатие — клик", textAlign = TextAlign.Center,
+                    fontSize = 12.sp, color = Pal.muted, modifier = Modifier.padding(top = 8.dp)
                 )
             }
-            Box(
-                Modifier
-                    .padding(start = 8.dp)
-                    .width(52.dp)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(18.dp))
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures { change, d ->
-                            change.consume()
-                            synchronized(acc) { acc.scroll -= d }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) { Text("⇕", fontSize = 22.sp) }
         }
+        Box(
+            Modifier
+                .padding(start = 10.dp)
+                .width(54.dp)
+                .fillMaxHeight()
+                .background(Pal.key, RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { change, d ->
+                        change.consume()
+                        synchronized(acc) { acc.scroll -= d }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.UnfoldMore, "Прокрутка", tint = Pal.muted) }
     }
 }
 
@@ -208,52 +189,56 @@ fun ScreenTab() {
         value = withContext(Dispatchers.IO) { runCatching { Actions.loadApps(ctx) }.getOrDefault(emptyList()) }
     }
     var showAll by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ---- Now showing
         if (MirrorService.running) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-            ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Panel(Modifier.fillMaxWidth(), color = Pal.redDeep) {
+                Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Dot(Pal.red, 10.dp)
                     Text(
-                        "● Идёт показ на ТВ", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onErrorContainer
+                        "Идёт показ на ТВ", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 10.dp)
                     )
-                    Button(onClick = { MirrorService.stop(ctx) }) { Text("⏹ Стоп") }
+                    Button(
+                        onClick = { MirrorService.stop(ctx) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Pal.red, contentColor = Color.Black)
+                    ) { Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Text(" Стоп") }
                 }
             }
         }
 
-        // ---- Video apps
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Смотреть приложение на ТВ", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Нажмите — приложение откроется, а его видео со звуком пойдёт на ТВ.", fontSize = 13.sp, color = muted)
+        // ---- Quick actions
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile(Icons.Rounded.ScreenShare, "Весь экран", "телефона на ТВ", Modifier.weight(1f), accent = true) { startWholeScreen() }
+            Tile(Icons.Rounded.Photo, "Фото", "показать на ТВ", Modifier.weight(1f)) { photos.launch(arrayOf("image/*")) }
         }
+
+        // ---- Video apps
+        SectionTitle("Приложение на ТВ")
+        Hint("Нажмите — приложение откроется, а его видео со звуком пойдёт на ТВ.")
         val list = phoneApps
         if (list == null) {
-            Text("Загружаю приложения…", fontSize = 13.sp, color = muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Pal.amber, strokeWidth = 2.dp)
+                Hint("  Загружаю приложения…")
+            }
         } else {
             val video = list.filter { it.video }
             val others = list.filter { !it.video }
-            if (video.isEmpty()) Text("Видео-приложения не найдены — откройте «Все приложения».", fontSize = 13.sp, color = muted)
-            AppGrid(video) { MirrorStartActivity.watchApp(ctx, it.pkg) }
-            TextButton(onClick = { showAll = !showAll }) {
-                Text(if (showAll) "Скрыть остальные приложения ▴" else "Все приложения (${others.size}) ▾")
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(8.dp)) {
+                    if (video.isEmpty()) Hint("Видео-приложения не найдены — откройте все приложения.", Modifier.padding(8.dp))
+                    AppGrid(video) { MirrorStartActivity.watchApp(ctx, it.pkg) }
+                    TextButton(onClick = { showAll = !showAll }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (showAll) "Скрыть остальные" else "Все приложения · ${others.size}")
+                        Icon(if (showAll) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                    }
+                    if (showAll) AppGrid(others) { MirrorStartActivity.watchApp(ctx, it.pkg) }
+                }
             }
-            if (showAll) AppGrid(others) { MirrorStartActivity.watchApp(ctx, it.pkg) }
-        }
-
-        // ---- Quick actions
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionTile("📱", "Весь экран", "телефона на ТВ", Modifier.weight(1f)) { startWholeScreen() }
-            ActionTile("🖼", "Фото", "показать на ТВ", Modifier.weight(1f)) { photos.launch(arrayOf("image/*")) }
         }
 
         // ---- Floating button
@@ -266,49 +251,37 @@ fun ScreenTab() {
                 FloatingButtonService.start(ctx); bubble = true
             }
         }
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Кнопка 📺 поверх приложений", fontWeight = FontWeight.SemiBold)
-                    Text("Включили фильм в любом приложении — нажали 📺.", fontSize = 12.sp, color = muted)
-                }
-                Switch(checked = bubble, onCheckedChange = { on ->
-                    ctx.getSharedPreferences("pult", 0).edit().putBoolean("bubbleWanted", on).apply()
-                    if (!on) {
-                        FloatingButtonService.stop(ctx); bubble = false
-                    } else if (!FloatingButtonService.canShow(ctx)) {
-                        AppState.message = "Разрешите «Поверх других приложений» для PultTV Пульт и вернитесь"
-                        try {
-                            ctx.startActivity(
-                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
-                            )
-                        } catch (_: Exception) {
+        Panel(Modifier.fillMaxWidth()) {
+            Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                ListRow(Icons.Rounded.CastConnected, "Кнопка «На ТВ» поверх приложений", "Включили фильм где угодно — нажали кнопку") {
+                    Switch(
+                        checked = bubble,
+                        colors = SwitchDefaults.colors(checkedTrackColor = Pal.amber, checkedThumbColor = Pal.onAmber),
+                        onCheckedChange = { on ->
+                            ctx.getSharedPreferences("pult", 0).edit().putBoolean("bubbleWanted", on).apply()
+                            if (!on) {
+                                FloatingButtonService.stop(ctx); bubble = false
+                            } else if (!FloatingButtonService.canShow(ctx)) {
+                                AppState.message = "Разрешите «Поверх других приложений» для PultTV Пульт и вернитесь"
+                                try {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            } else {
+                                FloatingButtonService.start(ctx); bubble = true
+                            }
                         }
-                    } else {
-                        FloatingButtonService.start(ctx); bubble = true
-                    }
-                })
+                    )
+                }
             }
         }
 
         // ---- Settings (collapsed)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = { showSettings = !showSettings }) },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("⚙ Настройки показа", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(if (showSettings) "▴" else "▾", fontSize = 18.sp)
-                }
-                if (showSettings) ScreenSettings(scope)
-            }
-        }
-        Text(
-            "Показ работает, пока приложение открыто на телефоне. Чтобы пользоваться телефоном во время фильма — " +
-                "вкладка «Кино» (файлы, Telegram, сайты).",
-            fontSize = 12.sp, color = muted
-        )
+        Expandable("Настройки показа", Icons.Rounded.Tune) { ScreenSettings(scope) }
+        Hint("Показ идёт, пока приложение открыто на телефоне. Чтобы пользоваться телефоном во время фильма, используйте вкладку «Кино».")
+        VSpace(8.dp)
     }
 }
 
@@ -316,51 +289,29 @@ fun ScreenTab() {
 @Composable
 fun AppGrid(apps: List<AppItem>, onTap: (AppItem) -> Unit) {
     apps.chunked(4).forEach { row ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             row.forEach { app ->
                 Column(
                     Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
                         .pointerInput(app.pkg) {
                             detectTapGestures(onTap = {
                                 if (AppState.tv == null) AppState.message = "Сначала выберите телевизор" else onTap(app)
                             })
                         }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     AppIcon(app.pkg)
                     Text(
                         app.label, fontSize = 12.sp, maxLines = 1, textAlign = TextAlign.Center,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp)
                     )
                 }
             }
-            repeat(4 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
-        }
-    }
-}
-
-@Composable
-fun ActionTile(icon: String, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    Card(modifier.pointerInput(title) { detectTapGestures(onTap = { onClick() }) }) {
-        Column(Modifier.padding(14.dp)) {
-            Text(icon, fontSize = 26.sp)
-            Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
-            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-/** One choice of several (compact). */
-@Composable
-fun Choices(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (key, label) ->
-            val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            if (key == selected) Button(onClick = { onPick(key) }, contentPadding = pad) { Text(label, fontSize = 13.sp, maxLines = 1) }
-            else OutlinedButton(onClick = { onPick(key) }, contentPadding = pad) { Text(label, fontSize = 13.sp, maxLines = 1) }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -368,28 +319,26 @@ fun Choices(options: List<Pair<String, String>>, selected: String, onPick: (Stri
 @Composable
 fun ScreenSettings(scope: kotlinx.coroutines.CoroutineScope) {
     val ctx = LocalContext.current
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val prefs = ctx.getSharedPreferences("pult", 0)
 
     Text("Качество", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     var quality by remember { mutableStateOf(prefs.getString("mirrorQuality", "max") ?: "max") }
-    Choices(listOf("normal" to "Обычное", "high" to "Высокое", "max" to "Максимум"), quality) { m ->
+    Segmented(listOf("normal" to "Обычное", "high" to "Высокое", "max" to "Максимум"), quality, Modifier.fillMaxWidth()) { m ->
         quality = m
         prefs.edit().putString("mirrorQuality", m).apply()
         if (MirrorService.running) AppState.message = "Новое качество — при следующем запуске показа"
     }
-    Text(
+    Hint(
         when (quality) {
             "normal" -> "720p · 30 кадров/с — для слабого Wi-Fi"
             "high" -> "1080p · 60 кадров/с"
             else -> "Как на экране телефона · 60 кадров/с · нужен хороший Wi-Fi"
-        },
-        fontSize = 12.sp, color = muted
+        }
     )
 
     Text("Размер на ТВ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     var mode by remember { mutableStateOf(prefs.getString("mirrorMode", "fit") ?: "fit") }
-    Choices(listOf("fit" to "Вписать", "fill" to "Весь экран", "stretch" to "Растянуть"), mode) { m ->
+    Segmented(listOf("fit" to "Вписать", "fill" to "Весь экран", "stretch" to "Растянуть"), mode, Modifier.fillMaxWidth()) { m ->
         mode = m
         prefs.edit().putString("mirrorMode", m).apply()
         scope.tv { it.get("/mirror/mode", mapOf("m" to m)) }
@@ -403,9 +352,13 @@ fun ScreenSettings(scope: kotlinx.coroutines.CoroutineScope) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Скрывать уведомления", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("«Не беспокоить» на время показа", fontSize = 12.sp, color = muted)
+            Hint("«Не беспокоить» на время показа")
         }
-        Switch(checked = quiet, onCheckedChange = { quiet = it; Quiet.setEnabled(ctx, it) })
+        Switch(
+            checked = quiet,
+            colors = SwitchDefaults.colors(checkedTrackColor = Pal.amber, checkedThumbColor = Pal.onAmber),
+            onCheckedChange = { quiet = it; Quiet.setEnabled(ctx, it) }
+        )
     }
     if (quiet && !quietAccess) {
         OutlinedButton(onClick = {
@@ -436,23 +389,28 @@ fun TvAppsSection() {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Нажмите — запустить на ТВ. Долгое нажатие — удалить.", fontSize = 13.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { reload++ }) { Text("Обновить") }
+            Hint("Нажмите — запустить на ТВ. Удержание — удалить.", Modifier.weight(1f))
+            IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Обновить", tint = Pal.muted) }
         }
         val list = apps
         if (list == null) {
-            Text("Загружаю приложения ТВ…")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Pal.amber, strokeWidth = 2.dp)
+                Hint("  Загружаю приложения ТВ…")
+            }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(86.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                columns = GridCells.Adaptive(84.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(list, key = { it.optString("pkg") }) { app ->
                     val pkg = app.optString("pkg")
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Pal.card)
                             .pointerInput(pkg) {
                                 detectTapGestures(
                                     onTap = {
@@ -464,11 +422,14 @@ fun TvAppsSection() {
                                     onLongPress = { askUninstall = app }
                                 )
                             }
-                            .padding(4.dp),
+                            .padding(horizontal = 4.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         TvAppIcon(pkg)
-                        Text(app.optString("label"), fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center)
+                        Text(
+                            app.optString("label"), fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center,
+                            lineHeight = 14.sp, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                 }
             }
@@ -478,6 +439,8 @@ fun TvAppsSection() {
     askUninstall?.let { app ->
         AlertDialog(
             onDismissRequest = { askUninstall = null },
+            containerColor = Pal.card,
+            icon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Pal.red) },
             title = { Text("Удалить с ТВ?") },
             text = {
                 Text(
@@ -490,7 +453,7 @@ fun TvAppsSection() {
                     val pkg = app.optString("pkg")
                     askUninstall = null
                     scope.tv { it.get("/uninstall", mapOf("pkg" to pkg)) }
-                }) { Text("Удалить") }
+                }) { Text("Удалить", color = Pal.red) }
             },
             dismissButton = { TextButton(onClick = { askUninstall = null }) { Text("Отмена") } }
         )
@@ -512,19 +475,9 @@ fun TvAppIcon(pkg: String) {
         }
     }
     val img = icon
-    if (img != null) Image(img, contentDescription = null, modifier = Modifier.size(52.dp))
-    else Box(Modifier.size(52.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)))
+    if (img != null) Image(img, contentDescription = null, modifier = Modifier.size(48.dp))
+    else Box(Modifier.size(48.dp).background(Pal.cardHigh, RoundedCornerShape(12.dp)))
 }
-
-/** Switch at the top of the "Apps" tab. */
-@Composable
-fun AppsModeSwitch(tvMode: Boolean, onChange: (Boolean) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (tvMode) Button(onClick = {}) { Text("📺 На ТВ") } else OutlinedButton(onClick = { onChange(true) }) { Text("📺 На ТВ") }
-        if (!tvMode) Button(onClick = {}) { Text("📲 С телефона") } else OutlinedButton(onClick = { onChange(false) }) { Text("📲 С телефона") }
-    }
-}
-
 
 /** Crop of the phone picture on the TV (normalized 0…1). Saved on the phone and sent to the TV. */
 private object Crop {
@@ -561,36 +514,40 @@ fun OnlyVideoControls() {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        run {
-            Text("Только видео", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "ТВ показывает только окно с видео, без кнопок и текста приложения. Меняется сразу на ТВ.",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val cur = tick.let { if (Crop.height <= 0f) "full" else "custom" }
+        Text("Только видео", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Hint("ТВ показывает только окно с видео, без кнопок приложения.")
+        val presets = listOf(
+            "full" to (0f to 0f),
+            "top" to (0.035f to video169),
+            "center" to ((1f - video169) / 2f to video169)
+        )
+        val selected = tick.let {
+            presets.firstOrNull { (_, v) ->
+                (v.second == 0f && Crop.height <= 0f) ||
+                    (v.second > 0f && kotlin.math.abs(Crop.top - v.first) < 0.002f && kotlin.math.abs(Crop.height - v.second) < 0.002f)
+            }?.first ?: "custom"
+        }
+        Segmented(
+            listOf("full" to "Весь экран", "top" to "Видео сверху", "center" to "По центру"), selected, Modifier.fillMaxWidth()
+        ) { k ->
+            val v = presets.first { it.first == k }.second
+            Crop.top = v.first; Crop.height = v.second; send()
+        }
+        if (Crop.height > 0f) {
+            Hint("Подстройка рамки")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val presets = listOf(
-                    "Весь экран" to (0f to 0f),
-                    "Видео сверху" to (0.035f to video169),
-                    "По центру" to ((1f - video169) / 2f to video169)
-                )
-                presets.forEach { (label, v) ->
-                    val selected = (v.second == 0f && cur == "full") ||
-                        (v.second > 0f && kotlin.math.abs(Crop.top - v.first) < 0.002f && kotlin.math.abs(Crop.height - v.second) < 0.002f)
-                    val click = { Crop.top = v.first; Crop.height = v.second; send() }
-                    if (selected) Button(onClick = click) { Text(label, fontSize = 12.sp, maxLines = 1) }
-                    else OutlinedButton(onClick = click) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                val m = Modifier.weight(1f)
+                FilledTonalIconButton(onClick = { Crop.top = (Crop.top - 0.01f).coerceAtLeast(0f); send() }, modifier = m) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, "Выше")
                 }
-            }
-            if (Crop.height > 0f) {
-                Text("Подстройка рамки:", fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { Crop.top = (Crop.top - 0.01f).coerceAtLeast(0f); send() }) { Text("▲ выше") }
-                    OutlinedButton(onClick = { Crop.top = (Crop.top + 0.01f).coerceAtMost(1f - Crop.height); send() }) { Text("▼ ниже") }
+                FilledTonalIconButton(onClick = { Crop.top = (Crop.top + 0.01f).coerceAtMost(1f - Crop.height); send() }, modifier = m) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Ниже")
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { Crop.height = (Crop.height + 0.01f).coerceAtMost(1f - Crop.top); send() }) { Text("＋ больше") }
-                    OutlinedButton(onClick = { Crop.height = (Crop.height - 0.01f).coerceAtLeast(0.05f); send() }) { Text("－ меньше") }
+                FilledTonalIconButton(onClick = { Crop.height = (Crop.height + 0.01f).coerceAtMost(1f - Crop.top); send() }, modifier = m) {
+                    Icon(Icons.Rounded.Add, "Больше")
+                }
+                FilledTonalIconButton(onClick = { Crop.height = (Crop.height - 0.01f).coerceAtLeast(0.05f); send() }, modifier = m) {
+                    Icon(Icons.Rounded.Remove, "Меньше")
                 }
             }
         }

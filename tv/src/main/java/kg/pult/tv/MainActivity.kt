@@ -9,23 +9,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,11 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +48,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ServerService.start(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            TvTheme {
                 Home(visible.value)
             }
         }
@@ -141,55 +134,58 @@ class MainActivity : ComponentActivity() {
             try { firstFocus.requestFocus() } catch (_: Exception) {}
         }
 
-        Column(
+        Row(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0F172A))
-                .padding(horizontal = 48.dp, vertical = 32.dp)
+                .background(Pal.bg)
+                .padding(horizontal = 40.dp, vertical = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp)
         ) {
-            Text("PultTV", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Имя ТВ: ${TvServer.deviceName(this@MainActivity)}    Адрес: ${ip ?: "нет сети"}:${Proto.PORT}",
-                color = Color(0xFFCBD5E1), fontSize = 18.sp
-            )
-            Text(
-                "Телефон и ТВ должны быть в одной Wi-Fi сети.",
-                color = Color(0xFF94A3B8), fontSize = 16.sp
-            )
-            Spacer(Modifier.padding(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                TvButton(
-                    if (accOn) "✓ Управление с телефона включено" else "① Включить управление с телефона",
-                    Modifier.focusRequester(firstFocus),
-                    highlight = !accOn
-                ) { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
-
-                TvButton("⟳ Обновить (версия ${BuildConfig.VERSION_NAME})") {
-                    updateMsg = "Проверяю обновления…"
-                    Thread {
-                        val m = try {
-                            val r = Updater.check()
-                            if (Updater.isNewer(r)) {
-                                Installer.lastMessage = "Скачиваю версию ${r.name}…"
-                                val f = Updater.download(this@MainActivity, "PultTV-tv.apk") { d, t ->
-                                    Installer.lastMessage = if (t > 0) "Скачиваю ${r.name}: ${d * 100 / t}%" else "Скачиваю ${r.name}…"
-                                }
-                                Installer.installFile(this@MainActivity, f)
-                                Installer.lastMessage
-                            } else {
-                                "У вас последняя версия"
-                            }
-                        } catch (e: Exception) {
-                            "Ошибка обновления: ${e.message}"
-                        }
-                        Installer.lastMessage = m
-                    }.start()
+            // ---------------- Left: who am I and setup
+            Column(Modifier.weight(0.44f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Pal.amber),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Rounded.SettingsRemote, null, Modifier.size(26.dp), tint = Pal.onAmber) }
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text("PultTV", color = Pal.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text("версия ${BuildConfig.VERSION_NAME}", color = Pal.muted, fontSize = 13.sp)
+                    }
                 }
 
-                TvButton(
-                    if (canInstall) "✓ Установка приложений разрешена" else "② Разрешить установку приложений",
-                    highlight = !canInstall
+                TvPanel {
+                    Column(Modifier.padding(18.dp)) {
+                        TvLabel("Адрес для телефона")
+                        Text(
+                            if (ip != null) "$ip" else "нет сети",
+                            color = if (ip != null) Pal.amber else Pal.red,
+                            fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                            StatusDot(ip != null)
+                            Text(
+                                "  ${TvServer.deviceName(this@MainActivity)} · порт ${Proto.PORT}",
+                                color = Pal.muted, fontSize = 14.sp, maxLines = 1
+                            )
+                        }
+                        Text(
+                            "Телефон и ТВ должны быть в одной Wi-Fi сети.",
+                            color = Pal.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+
+                TvLabel("Настройка", Modifier.padding(top = 4.dp))
+                TvStep(
+                    1, "Управление с телефона",
+                    if (accOn) "Включено" else "Спец. возможности → PultTV → Включить",
+                    done = accOn, modifier = Modifier.focusRequester(firstFocus)
+                ) { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+                TvStep(
+                    2, "Установка приложений",
+                    if (canInstall) "Разрешена" else "Разрешите установку для PultTV",
+                    done = canInstall
                 ) {
                     if (Build.VERSION.SDK_INT >= 26) {
                         openSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true)
@@ -198,112 +194,120 @@ class MainActivity : ComponentActivity() {
                         openSettings(Settings.ACTION_SECURITY_SETTINGS)
                     }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
-                TvButton("Плеер для видео: ${PlayerPref.label(playerMode)}") {
-                    playerMode = PlayerPref.cycle(this@MainActivity)
-                }
-                if (!ExternalPlayer.isInstalled(this@MainActivity, ExternalPlayer.JUST_PLAYER)) {
-                    TvButton("⬇ Установить Just Player") {
-                        JustPlayerInstaller.installInBackground(this@MainActivity)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
-                TvButton(
-                    if (adbReady) "✓ Полный пульт включён" else "③ Включить полный пульт (ADB)",
-                    highlight = !adbReady
+                TvStep(
+                    3, "Полный пульт (ADB)",
+                    if (adbReady) "Кнопки работают во всех приложениях"
+                    else "Включите «Отладка по USB», нажмите здесь и выберите «Всегда разрешать». $adbStatus",
+                    done = adbReady
                 ) { Adb.connectInBackground(this@MainActivity) }
                 if (!adbReady) {
-                    TvButton("Настройки разработчика") {
+                    TvButton("Настройки разработчика", icon = Icons.Rounded.DeveloperMode) {
                         openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                     }
+                    Text(
+                        "Нет такого пункта? Настройки → Об устройстве → 7 раз нажмите «Номер сборки».",
+                        color = Pal.muted, fontSize = 12.sp
+                    )
                 }
-            }
-            if (!adbReady) {
-                Text(
-                    "Полный пульт: кнопки с телефона работают во всех приложениях, как родной пульт, а приложения ставятся без окон. " +
-                        "Включите: Настройки → Об устройстве → 7 раз нажмите «Номер сборки» → Для разработчиков → «Отладка по USB» " +
-                        "и «Отладка по сети/ADB» (если есть). Затем нажмите ③ и в окне выберите «Всегда разрешать» → OK.  Статус: $adbStatus",
-                    color = Color(0xFF94A3B8), fontSize = 14.sp
-                )
-            }
-            if (pending) {
-                TvButton("⚠ Подтвердить установку приложения", Modifier.padding(top = 8.dp), highlight = true) {
-                    Installer.showConfirm(this@MainActivity)
-                }
-            }
-            if (updateMsg.isNotBlank()) {
-                Text(updateMsg, color = Color(0xFF93C5FD), fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
-            }
-            if (!accOn) {
-                Text(
-                    "Настройки → Спец. возможности → PultTV → Включить. Без этого стрелки, OK, Назад и Домой с телефона работать не будут.",
-                    color = Color(0xFFFBBF24), fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp)
-                )
             }
 
-            Spacer(Modifier.padding(10.dp))
-            Text("Полученные файлы (${files.size})", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            if (files.isEmpty()) {
-                Text("Пока пусто. Отправьте файлы с телефона.", color = Color(0xFF94A3B8), fontSize = 16.sp)
-            }
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(files, key = { it.name }) { f ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val label = when (Storage.kind(f)) {
-                            Storage.Kind.MEDIA -> "▶ Смотреть"
-                            Storage.Kind.APK -> "⬇ Установить"
-                            Storage.Kind.OTHER -> "Открыть"
+            // ---------------- Right: actions and received files
+            Column(Modifier.weight(0.56f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvButton("Обновить", icon = Icons.Rounded.SystemUpdate) {
+                        updateMsg = "Проверяю обновления…"
+                        Thread {
+                            val m = try {
+                                val r = Updater.check()
+                                if (Updater.isNewer(r)) {
+                                    Installer.lastMessage = "Скачиваю версию ${r.name}…"
+                                    val f = Updater.download(this@MainActivity, "PultTV-tv.apk") { d, t ->
+                                        Installer.lastMessage = if (t > 0) "Скачиваю ${r.name}: ${d * 100 / t}%" else "Скачиваю ${r.name}…"
+                                    }
+                                    Installer.installFile(this@MainActivity, f)
+                                    Installer.lastMessage
+                                } else {
+                                    "У вас последняя версия"
+                                }
+                            } catch (e: Exception) {
+                                "Ошибка обновления: ${e.message}"
+                            }
+                            Installer.lastMessage = m
+                        }.start()
+                    }
+                    TvButton("Плеер: ${PlayerPref.label(playerMode)}", icon = Icons.Rounded.PlayCircleOutline) {
+                        playerMode = PlayerPref.cycle(this@MainActivity)
+                    }
+                    if (!ExternalPlayer.isInstalled(this@MainActivity, ExternalPlayer.JUST_PLAYER)) {
+                        TvButton("Just Player", icon = Icons.Rounded.Download) {
+                            JustPlayerInstaller.installInBackground(this@MainActivity)
                         }
-                        TvButton(label) { open(f) }
-                        Spacer(Modifier.width(12.dp))
-                        TvButton("Удалить") {
-                            f.delete()
-                            files = Storage.list(this@MainActivity)
+                    }
+                }
+                if (pending) {
+                    TvButton("Подтвердить установку приложения", icon = Icons.Rounded.Warning, highlight = true) {
+                        Installer.showConfirm(this@MainActivity)
+                    }
+                }
+                if (updateMsg.isNotBlank()) {
+                    Text(updateMsg, color = Pal.amber, fontSize = 15.sp)
+                }
+
+                TvLabel("Полученные файлы · ${files.size}", Modifier.padding(top = 8.dp))
+                if (files.isEmpty()) {
+                    TvPanel {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, null, Modifier.size(44.dp), tint = Pal.line)
+                            Text(
+                                "Пока пусто. Отправьте файлы с телефона: вкладка «Файлы».",
+                                color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp)
+                            )
                         }
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            "${f.name}  ·  ${humanSize(f.length())}",
-                            color = Color.White, fontSize = 17.sp, maxLines = 1
-                        )
+                    }
+                }
+                LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(files, key = { it.name }) { f ->
+                        val kind = Storage.kind(f)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Pal.panel)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                when (kind) {
+                                    Storage.Kind.MEDIA -> Icons.Rounded.Movie
+                                    Storage.Kind.APK -> Icons.Rounded.Android
+                                    Storage.Kind.OTHER -> Icons.Rounded.Description
+                                },
+                                null, Modifier.size(26.dp), tint = Pal.amber
+                            )
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text(f.name, color = Pal.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(humanSize(f.length()), color = Pal.muted, fontSize = 13.sp)
+                            }
+                            TvButton(
+                                when (kind) {
+                                    Storage.Kind.MEDIA -> "Смотреть"
+                                    Storage.Kind.APK -> "Установить"
+                                    Storage.Kind.OTHER -> "Открыть"
+                                }
+                            ) { open(f) }
+                            TvRowSpacer()
+                            TvButton("Удалить", icon = Icons.Rounded.DeleteOutline) {
+                                f.delete()
+                                files = Storage.list(this@MainActivity)
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-
-    @Composable
-    private fun TvButton(
-        text: String,
-        modifier: Modifier = Modifier,
-        highlight: Boolean = false,
-        onClick: () -> Unit
-    ) {
-        var focused by remember { mutableStateOf(false) }
-        Button(
-            onClick = onClick,
-            modifier = modifier
-                .onFocusChanged { focused = it.isFocused }
-                .border(
-                    width = if (focused) 3.dp else 0.dp,
-                    color = if (focused) Color.White else Color.Transparent,
-                    shape = RoundedCornerShape(24.dp)
-                ),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = when {
-                    focused -> Color(0xFF2563EB)
-                    highlight -> Color(0xFFB45309)
-                    else -> Color(0xFF334155)
-                },
-                contentColor = Color.White
-            )
-        ) { Text(text, fontSize = 16.sp) }
     }
 }
 

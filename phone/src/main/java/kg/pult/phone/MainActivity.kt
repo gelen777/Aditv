@@ -5,75 +5,42 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -94,7 +61,7 @@ class MainActivity : ComponentActivity() {
         if (AppState.tv == null) AppState.tv = AppState.load(this)
         handleShare(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            PultTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     App()
                 }
@@ -215,6 +182,16 @@ fun CoroutineScope.tv(block: (TvClient) -> Unit) {
     }
 }
 
+private data class TabItem(val icon: ImageVector, val label: String)
+
+private val tabs = listOf(
+    TabItem(Icons.Rounded.SettingsRemote, "Пульт"),
+    TabItem(Icons.Rounded.ScreenShare, "Экран"),
+    TabItem(Icons.Rounded.Movie, "Кино"),
+    TabItem(Icons.Rounded.Folder, "Файлы"),
+    TabItem(Icons.Rounded.Apps, "Прилож."),
+)
+
 @Composable
 fun App() {
     val snack = remember { SnackbarHostState() }
@@ -238,19 +215,35 @@ fun App() {
     }
 
     val tv = AppState.tv
+    NowPlayingPoller(tv)
+
     Scaffold(
-        snackbarHost = { SnackbarHost(snack) },
+        containerColor = Pal.bg,
+        snackbarHost = {
+            SnackbarHost(snack) { d ->
+                Snackbar(d, containerColor = Pal.cardHigh, contentColor = Pal.text, actionColor = Pal.amber)
+            }
+        },
         bottomBar = {
             if (tv != null) {
-                NavigationBar {
-                    val tabs = listOf("🎮" to "Пульт", "📱" to "Экран", "🎬" to "Кино", "📁" to "Файлы", "📦" to "Прилож.")
-                    tabs.forEachIndexed { i, (icon, label) ->
-                        NavigationBarItem(
-                            selected = AppState.tab == i,
-                            onClick = { AppState.tab = i },
-                            icon = { Text(icon, fontSize = 20.sp) },
-                            label = { Text(label, fontSize = 11.sp, maxLines = 1) }
-                        )
+                Column {
+                    if (AppState.tab != 2) NowPlayingBar()
+                    NavigationBar(containerColor = Pal.surface, tonalElevation = 0.dp) {
+                        tabs.forEachIndexed { i, t ->
+                            NavigationBarItem(
+                                selected = AppState.tab == i,
+                                onClick = { AppState.tab = i },
+                                icon = { Icon(t.icon, t.label) },
+                                label = { Text(t.label, fontSize = 11.sp, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Pal.onAmber,
+                                    indicatorColor = Pal.amber,
+                                    selectedTextColor = Pal.text,
+                                    unselectedIconColor = Pal.muted,
+                                    unselectedTextColor = Pal.muted
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -285,6 +278,27 @@ fun App() {
     CrashDialog()
 }
 
+/** Keeps [AppState.nowPlaying] fresh: often while a video plays, rarely otherwise. */
+@Composable
+fun NowPlayingPoller(tv: Tv?) {
+    LaunchedEffect(tv, AppState.visible) {
+        if (tv == null || !AppState.visible) return@LaunchedEffect
+        while (true) {
+            val c = AppState.client
+            val st = if (c != null) withContext(Dispatchers.IO) { runCatching { c.get("/status") }.getOrNull() } else null
+            AppState.nowPlaying = st
+            st?.let {
+                if (it.optBoolean("active") && it.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
+                    Series.current = it.optInt("index", Series.current)
+                } else if (it.optInt("seriesCount") == Series.episodes.size && Series.episodes.size > 1) {
+                    Series.current = it.optInt("seriesIndex", Series.current)
+                }
+            }
+            delay(if (st?.optBoolean("active") == true) 1000 else 4000)
+        }
+    }
+}
+
 /** After a crash: shows what happened, with a button to copy it for the developer. */
 @Composable
 fun CrashDialog() {
@@ -297,11 +311,13 @@ fun CrashDialog() {
     }
     AlertDialog(
         onDismissRequest = { clear() },
+        containerColor = Pal.card,
+        icon = { Icon(Icons.Rounded.BugReport, null, tint = Pal.red) },
         title = { Text("Прошлый раз приложение закрылось с ошибкой") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Скопируйте и отправьте этот текст разработчику — по нему ошибку исправят.", fontSize = 13.sp)
-                Text(t, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                Text("Скопируйте текст и отправьте разработчику.", fontSize = 13.sp)
+                Text(t, fontSize = 11.sp, color = Pal.muted, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
@@ -316,13 +332,17 @@ fun CrashDialog() {
     )
 }
 
+// ---------------------------------------------------------------- Header
+
 @Composable
 fun TvHeader(tv: Tv) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(tv, AppState.visible) {
         if (!AppState.visible) return@LaunchedEffect
         while (true) {
             val info = withContext(Dispatchers.IO) { runCatching { TvClient(tv).get("/info") }.getOrNull() }
+            AppState.online = info != null
             if (info != null) {
                 AppState.accessibilityOn = info.optBoolean("accessibility", true)
                 AppState.adbOn = info.optBoolean("adb", false)
@@ -332,34 +352,77 @@ fun TvHeader(tv: Tv) {
             delay(5000)
         }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("📺 ${tv.name}", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 1)
-                Text(tv.host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Pal.card),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Rounded.Tv, null, Modifier.size(22.dp), tint = Pal.amber) }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(tv.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Dot(if (AppState.online) Pal.green else Pal.red, 7.dp)
+                    Text(
+                        if (AppState.online) "  на связи · ${tv.host}" else "  нет связи · ${tv.host}",
+                        fontSize = 12.sp, color = Pal.muted, maxLines = 1
+                    )
+                }
             }
-            CheckUpdatesButton()
-            CopyLogButton()
-            TextButton(onClick = { AppState.forget(ctx) }) { Text("Сменить") }
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Меню", tint = Pal.muted) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Pal.cardHigh) {
+                    DropdownMenuItem(
+                        text = { Text("Проверить обновления") },
+                        leadingIcon = { Icon(Icons.Rounded.SystemUpdate, null) },
+                        onClick = { menu = false; checkUpdates(scope) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Скопировать журнал") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                        onClick = { menu = false; scope.launch(Dispatchers.IO) { PultLog.copyAll(ctx.applicationContext) } }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Сменить телевизор") },
+                        leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                        onClick = { menu = false; AppState.forget(ctx) }
+                    )
+                    HorizontalDivider(color = Pal.line)
+                    DropdownMenuItem(
+                        text = { Text("Версия ${BuildConfig.VERSION_NAME}", color = Pal.muted, fontSize = 13.sp) },
+                        onClick = { menu = false }
+                    )
+                }
+            }
         }
         if (!AppState.accessibilityOn && !AppState.adbOn) {
             var help by remember { mutableStateOf(false) }
-            Text(
-                "⚠ ТВ сейчас не принимает кнопки пульта (стрелки, OK, Назад, Домой). Нажмите, чтобы узнать, как включить.",
-                color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
-                modifier = Modifier.clickable { help = true }
-            )
+            Panel(Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp), color = Pal.redDeep, onClick = { help = true }) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Warning, null, Modifier.size(20.dp), tint = Pal.red)
+                    Text(
+                        "Кнопки пульта не доходят до ТВ", fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                    )
+                    Text("Как включить", fontSize = 13.sp, color = Pal.red, fontWeight = FontWeight.SemiBold)
+                }
+            }
             if (help) AlertDialog(
                 onDismissRequest = { help = false },
+                containerColor = Pal.card,
                 title = { Text("Как включить кнопки пульта") },
                 text = {
-                    Text(
-                        "Способ 1 (быстро): на ТВ откройте Настройки → Спец. возможности → PultTV → Включить. " +
-                            "На некоторых приставках после обновления PultTV это нужно повторить.\n\n" +
-                            "Способ 2 (навсегда, лучше): «Полный пульт». На ТВ: Настройки → Об устройстве → 7 раз нажмите «Номер сборки» → " +
-                            "Для разработчиков → включите «Отладка по USB» (и «по сети», если есть). Откройте PultTV на ТВ → кнопка ③ → " +
-                            "в окне отметьте «Всегда разрешать» → OK. После этого кнопки работают во всех приложениях и не выключаются после обновлений."
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Быстро", fontWeight = FontWeight.SemiBold, color = Pal.amber)
+                        Text("На ТВ: Настройки → Спец. возможности → PultTV → Включить.", fontSize = 14.sp)
+                        Text("Навсегда (лучше)", fontWeight = FontWeight.SemiBold, color = Pal.amber)
+                        Text(
+                            "На ТВ: Настройки → Об устройстве → 7 раз нажмите «Номер сборки». " +
+                                "В «Для разработчиков» включите «Отладка по USB». " +
+                                "Откройте PultTV на ТВ, нажмите «Полный пульт» и выберите «Всегда разрешать».",
+                            fontSize = 14.sp
+                        )
+                    }
                 },
                 confirmButton = { TextButton(onClick = { help = false }) { Text("Понятно") } }
             )
@@ -369,43 +432,39 @@ fun TvHeader(tv: Tv) {
 
 @Composable
 fun TransferBar(t: Transfer) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        val f = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
-        Text("Передача: ${t.title} — ${(f * 100).toInt()}%  (${humanSize(t.done)} из ${humanSize(t.total)})", fontSize = 13.sp, maxLines = 2)
-        LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+    val f = if (t.total > 0) (t.done.toFloat() / t.total).coerceIn(0f, 1f) else 0f
+    Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Upload, null, Modifier.size(18.dp), tint = Pal.amber)
+                Text(
+                    t.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                )
+                Text("${(f * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Pal.amber)
+            }
+            LinearProgressIndicator(
+                progress = { f }, color = Pal.amber, trackColor = Pal.key,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(6.dp).clip(CircleShape)
+            )
+            Hint("${humanSize(t.done)} из ${humanSize(t.total)}")
+        }
     }
 }
 
 // ---------------------------------------------------------------- Updates
 
-/** Copies the phone + TV journal so the user can paste it into the chat with the developer. */
-@Composable
-fun CopyLogButton() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    TextButton(onClick = {
-        scope.launch(Dispatchers.IO) { PultLog.copyAll(ctx.applicationContext) }
-    }) { Text("📋") }
-}
-
-@Composable
-fun CheckUpdatesButton() {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    TextButton(enabled = !busy, onClick = {
-        busy = true
-        scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Updater.check() } }
-            busy = false
-            r.onSuccess {
-                AppState.update = it
-                val tvOld = AppState.tv != null && AppState.tvVersion in 1 until it.code
-                if (!Updater.isNewer(it) && !tvOld) {
-                    AppState.message = "У вас последняя версия (${BuildConfig.VERSION_NAME})"
-                }
-            }.onFailure { AppState.message = it.message ?: "Не удалось проверить обновления" }
-        }
-    }) { Text(if (busy) "…" else "⟳ Обновить") }
+fun checkUpdates(scope: CoroutineScope) {
+    scope.launch {
+        val r = withContext(Dispatchers.IO) { runCatching { Updater.check() } }
+        r.onSuccess {
+            AppState.update = it
+            val tvOld = AppState.tv != null && AppState.tvVersion in 1 until it.code
+            if (!Updater.isNewer(it) && !tvOld) {
+                AppState.message = "У вас последняя версия (${BuildConfig.VERSION_NAME})"
+            }
+        }.onFailure { AppState.message = it.message ?: "Не удалось проверить обновления" }
+    }
 }
 
 @Composable
@@ -417,27 +476,24 @@ fun UpdateBanner() {
     val tvOld = AppState.tv != null && AppState.tvVersion in 1 until r.code
     if (!phoneOld && !tvOld) return
     val busy = AppState.transfer != null
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Доступна новая версия ${r.name}", fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (phoneOld) {
-                    Button(enabled = !busy, onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            try { Actions.updatePhone(ctx) } catch (e: Exception) {
-                                AppState.message = "Ошибка обновления: ${e.message}"
-                            }
-                        }
-                    }) { Text("Обновить телефон") }
-                }
-                if (tvOld) {
-                    Button(enabled = !busy, onClick = {
-                        scope.tv { Actions.updateTv(ctx, it) }
-                    }) { Text("Обновить ТВ") }
-                }
+    Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), color = Pal.amberDeep) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(20.dp), tint = Pal.amber)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text("Новая версия ${r.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Hint(if (phoneOld && tvOld) "для телефона и ТВ" else if (phoneOld) "для телефона" else "для ТВ")
             }
             if (phoneOld) {
-                Text("Телефон: ${BuildConfig.VERSION_NAME} → ${r.name}", fontSize = 12.sp)
+                TextButton(enabled = !busy, onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        try { Actions.updatePhone(ctx) } catch (e: Exception) {
+                            AppState.message = "Ошибка обновления: ${e.message}"
+                        }
+                    }
+                }) { Text("Телефон") }
+            }
+            if (tvOld) {
+                TextButton(enabled = !busy, onClick = { scope.tv { Actions.updateTv(ctx, it) } }) { Text("ТВ") }
             }
         }
     }
@@ -470,44 +526,67 @@ fun ConnectScreen() {
             }.onFailure { AppState.message = AppState.friendly(it) }
         }
     }
+    fun connectManual() {
+        val h = manual.trim().substringBefore(':')
+        val port = manual.trim().substringAfter(':', "").toIntOrNull() ?: TV_PORT
+        if (h.isNotBlank()) choose(Tv(h, h, port))
+    }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Подключение к ТВ", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("1. Установите PultTV на телевизор и откройте его.\n2. Телефон и ТВ — в одной Wi-Fi сети.\n3. Выберите ТВ из списка.", fontSize = 14.sp)
+        VSpace(24.dp)
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(Pal.amberDeep),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.SettingsRemote, null, Modifier.size(34.dp), tint = Pal.amber) }
+        Text("Подключите телевизор", fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+        Hint("Откройте PultTV на ТВ. Телефон и ТВ должны быть в одной Wi-Fi сети.")
+        VSpace(8.dp)
 
-        Text("Найденные телевизоры", fontWeight = FontWeight.SemiBold)
-        if (AppState.tvs.isEmpty()) Text("Ищу… (если долго — введите адрес вручную ниже)", fontSize = 14.sp)
-        AppState.tvs.forEach { t ->
-            Card(Modifier.fillMaxWidth().clickable(enabled = !busy) { choose(t) }) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("📺 ${t.name}", fontWeight = FontWeight.SemiBold)
-                    Text("${t.host}:${t.port}", fontSize = 12.sp)
+        SectionTitle("Найдено в сети") {
+            IconButton(onClick = { discovery.start() }) { Icon(Icons.Rounded.Refresh, "Искать снова", tint = Pal.muted) }
+        }
+        if (AppState.tvs.isEmpty()) {
+            Panel(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = Pal.amber, strokeWidth = 2.dp)
+                    Text("Ищу телевизоры…", fontSize = 14.sp, modifier = Modifier.padding(start = 14.dp))
                 }
             }
         }
-        OutlinedButton(onClick = { discovery.start() }) { Text("Искать снова") }
+        AppState.tvs.forEach { t ->
+            Panel(Modifier.fillMaxWidth(), onClick = { if (!busy) choose(t) }) {
+                Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    ListRow(Icons.Rounded.Tv, t.name, "${t.host}:${t.port}") {
+                        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Pal.amber, strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.ChevronRight, null, tint = Pal.muted)
+                    }
+                }
+            }
+        }
 
-        HorizontalDivider()
-        Text("Или введите адрес с экрана PultTV на ТВ", fontWeight = FontWeight.SemiBold)
+        VSpace(8.dp)
+        SectionTitle("Или по адресу")
         OutlinedTextField(
             value = manual,
             onValueChange = { manual = it },
-            label = { Text("Например 192.168.1.50") },
+            placeholder = { Text("192.168.1.50") },
+            leadingIcon = { Icon(Icons.Rounded.Wifi, null) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { connectManual() }),
             modifier = Modifier.fillMaxWidth()
         )
+        Hint("Адрес написан на экране PultTV на телевизоре.")
         Button(
             enabled = manual.isNotBlank() && !busy,
-            onClick = {
-                val h = manual.trim().substringBefore(':')
-                val port = manual.trim().substringAfter(':', "").toIntOrNull() ?: TV_PORT
-                choose(Tv(h, h, port))
-            }
-        ) { Text(if (busy) "Подключаюсь…" else "Подключить") }
+            onClick = { connectManual() },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) { Text(if (busy) "Подключаюсь…" else "Подключить", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -516,119 +595,253 @@ fun ConnectScreen() {
 @Composable
 fun RemoteScreen() {
     val scope = rememberCoroutineScope()
-    val view = LocalView.current
-    var text by remember { mutableStateOf("") }
+    var keyboard by remember { mutableStateOf(false) }
 
     fun key(k: String) {
-        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         scope.tv { it.get("/key", mapOf("k" to k)) }
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pill("⟵ Назад") { key("back") }
-            Pill("⌂ Домой") { key("home") }
-            Pill("▦ Окна") { key("recents") }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (AppState.touchpad) OutlinedButton(onClick = { AppState.touchpad = false }) { Text("✚ Кнопки") }
-            else Button(onClick = {}) { Text("✚ Кнопки") }
-            if (AppState.touchpad) Button(onClick = {}) { Text("🖱 Тачпад") }
-            else OutlinedButton(onClick = { AppState.touchpad = true }) { Text("🖱 Тачпад") }
-        }
-
-        if (AppState.touchpad) {
-            Touchpad()
-        } else {
-            // D-pad
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                RoundKey("▲") { key("up") }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RoundKey("◀") { key("left") }
-                    RoundKey("OK", size = 96.dp, primary = true) { key("ok") }
-                    RoundKey("▶") { key("right") }
+        // Power · mode · keyboard · more
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RemoteKey(Modifier.size(46.dp), CircleShape, color = Pal.redDeep, pressedColor = Pal.red.copy(alpha = 0.4f), onPress = { key("power") }) {
+                Icon(Icons.Rounded.PowerSettingsNew, "Питание", Modifier.size(22.dp), tint = Pal.red)
+            }
+            Segmented(
+                listOf("keys" to "Кнопки", "pad" to "Тачпад"),
+                if (AppState.touchpad) "pad" else "keys",
+                Modifier.weight(1f).padding(horizontal = 10.dp),
+                icons = mapOf("keys" to Icons.Rounded.Gamepad, "pad" to Icons.Rounded.Mouse)
+            ) { AppState.touchpad = it == "pad" }
+            RemoteKey(Modifier.size(46.dp), CircleShape, onPress = { keyboard = true }) {
+                Icon(Icons.Rounded.Keyboard, "Ввод текста", Modifier.size(22.dp))
+            }
+            var more by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, "Ещё", tint = Pal.muted) }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }, containerColor = Pal.cardHigh) {
+                    DropdownMenuItem(text = { Text("Сон") }, leadingIcon = { Icon(Icons.Rounded.Bedtime, null) },
+                        onClick = { more = false; key("sleep") })
+                    DropdownMenuItem(text = { Text("Настройки ТВ") }, leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                        onClick = { more = false; key("settings") })
+                    DropdownMenuItem(text = { Text("Уведомления ТВ") }, leadingIcon = { Icon(Icons.Rounded.Notifications, null) },
+                        onClick = { more = false; key("notifications") })
                 }
-                RoundKey("▼") { key("down") }
             }
         }
 
+        // Back · Home · Recents
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pill("🔉 −") { key("voldown") }
-            Pill("🔇") { key("mute") }
-            Pill("🔊 +") { key("volup") }
-        }
-        // Media buttons work in any app: YouTube, Netflix, players…
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallKey("⏮") { key("prev") }
-            SmallKey("⏪") { key("rew") }
-            SmallKey("⏯") { key("playpause") }
-            SmallKey("⏩") { key("fwd") }
-            SmallKey("⏭") { key("next") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallKey("⏻ Питание") { key("power") }
-            SmallKey("🌙 Сон") { key("sleep") }
-            SmallKey("⚙") { key("settings") }
-            SmallKey("🔔") { key("notifications") }
+            RemoteKey(Modifier.weight(1f).height(58.dp), onPress = { key("back") }) { KeyLabel(Icons.Rounded.ArrowBack, "Назад") }
+            RemoteKey(Modifier.weight(1f).height(58.dp), onPress = { key("home") }) { KeyLabel(Icons.Rounded.Home, "Домой") }
+            RemoteKey(Modifier.weight(1f).height(58.dp), onPress = { key("recents") }) { KeyLabel(Icons.Rounded.FilterNone, "Окна") }
         }
 
-        HorizontalDivider()
-        Text("Ввод текста в выбранное поле на ТВ (поиск и т. п.)", fontSize = 13.sp)
-        OutlinedTextField(
-            value = text, onValueChange = { text = it },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Текст") }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (AppState.touchpad) Touchpad(Modifier.fillMaxSize()) else DPad { key(it) }
+        }
+
+        // Volume (hold to keep changing)
+        Row(
+            Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp)).background(Pal.key),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RemoteKey(Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp), repeat = true, onPress = { key("voldown") }) {
+                Icon(Icons.Rounded.VolumeDown, "Тише")
+            }
+            Box(Modifier.width(1.dp).height(26.dp).background(Pal.line))
+            RemoteKey(Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp), onPress = { key("mute") }) {
+                Icon(Icons.Rounded.VolumeOff, "Без звука", tint = Pal.muted)
+            }
+            Box(Modifier.width(1.dp).height(26.dp).background(Pal.line))
+            RemoteKey(Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp), repeat = true, onPress = { key("volup") }) {
+                Icon(Icons.Rounded.VolumeUp, "Громче")
+            }
+        }
+
+        // Media keys work in any app: YouTube, Netflix, players…
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val m = Modifier.weight(1f).height(50.dp)
+            RemoteKey(m, onPress = { key("prev") }) { Icon(Icons.Rounded.SkipPrevious, "Предыдущее", tint = Pal.muted) }
+            RemoteKey(m, repeat = true, onPress = { key("rew") }) { Icon(Icons.Rounded.FastRewind, "Назад") }
+            RemoteKey(m, color = Pal.amberDeep, onPress = { key("playpause") }) {
+                Icon(Icons.Rounded.PlayArrow, "Пауза/плей", Modifier.size(28.dp), tint = Pal.amber)
+            }
+            RemoteKey(m, repeat = true, onPress = { key("fwd") }) { Icon(Icons.Rounded.FastForward, "Вперёд") }
+            RemoteKey(m, onPress = { key("next") }) { Icon(Icons.Rounded.SkipNext, "Следующее", tint = Pal.muted) }
+        }
+    }
+
+    if (keyboard) TextInputDialog(onDismiss = { keyboard = false }, onEnter = { key("enter") })
+}
+
+/** Round D-pad like on a real remote. Arrows repeat while held. */
+@Composable
+fun DPad(key: (String) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val d = minOf(maxWidth, maxHeight).coerceAtMost(310.dp)
+        val arm = d * 0.30f
+        val side = d * 0.44f
+        Box(
+            Modifier.size(d).clip(CircleShape).background(Pal.card).border(1.dp, Pal.line, CircleShape)
+        ) {
+            val zone = RoundedCornerShape(percent = 45)
+            RemoteKey(Modifier.align(Alignment.TopCenter).size(side, arm), zone, Color.Transparent, Pal.key, repeat = true, onPress = { key("up") }) {
+                Icon(Icons.Rounded.KeyboardArrowUp, "Вверх", Modifier.size(36.dp), tint = Pal.muted)
+            }
+            RemoteKey(Modifier.align(Alignment.BottomCenter).size(side, arm), zone, Color.Transparent, Pal.key, repeat = true, onPress = { key("down") }) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "Вниз", Modifier.size(36.dp), tint = Pal.muted)
+            }
+            RemoteKey(Modifier.align(Alignment.CenterStart).size(arm, side), zone, Color.Transparent, Pal.key, repeat = true, onPress = { key("left") }) {
+                Icon(Icons.Rounded.KeyboardArrowLeft, "Влево", Modifier.size(36.dp), tint = Pal.muted)
+            }
+            RemoteKey(Modifier.align(Alignment.CenterEnd).size(arm, side), zone, Color.Transparent, Pal.key, repeat = true, onPress = { key("right") }) {
+                Icon(Icons.Rounded.KeyboardArrowRight, "Вправо", Modifier.size(36.dp), tint = Pal.muted)
+            }
+            RemoteKey(
+                Modifier.align(Alignment.Center).size(d * 0.36f), CircleShape,
+                color = Pal.amber, pressedColor = Color(0xFFD99128), onPress = { key("ok") }
+            ) { Text("OK", color = Pal.onAmber, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+/** Typing into the selected field on the TV (search etc.). */
+@Composable
+fun TextInputDialog(onDismiss: () -> Unit, onEnter: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    fun send() {
+        val t = text
+        if (t.isNotEmpty()) scope.tv { it.get("/text", mapOf("t" to t)) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Pal.card,
+        icon = { Icon(Icons.Rounded.Keyboard, null, tint = Pal.amber) },
+        title = { Text("Текст на ТВ") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    placeholder = { Text("Например, название фильма") },
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Hint("Сначала выберите поле на ТВ, например поиск.")
+            }
+        },
+        confirmButton = { Button(onClick = { send() }, enabled = text.isNotEmpty()) { Text("Отправить") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onEnter) { Text("Ввод ↵") }
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
+        }
+    )
+}
+
+// ---------------------------------------------------------------- Now playing
+
+/** Small bar above the tabs while a video plays on the TV: tap opens «Кино». */
+@Composable
+fun NowPlayingBar() {
+    val scope = rememberCoroutineScope()
+    val st = AppState.nowPlaying ?: return
+    if (!st.optBoolean("active")) return
+    val dur = st.optLong("duration")
+    val pos = st.optLong("position")
+    Column(Modifier.fillMaxWidth().background(Pal.card).clickable { AppState.tab = 2 }) {
+        if (dur > 0) LinearProgressIndicator(
+            progress = { (pos.toFloat() / dur).coerceIn(0f, 1f) },
+            color = Pal.amber, trackColor = Pal.key, modifier = Modifier.fillMaxWidth().height(2.dp)
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { val t = text; scope.tv { it.get("/text", mapOf("t" to t)) } }) { Text("Отправить на ТВ") }
-            OutlinedButton(onClick = { key("enter") }) { Text("Ввод ↵") }
-        }
-        Text("Кнопки громкости телефона на этой вкладке меняют громкость ТВ.", fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-fun SmallKey(label: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-        Text(label, fontSize = 15.sp, maxLines = 1)
-    }
-}
-
-@Composable
-fun Pill(label: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
-        Text(label, fontSize = 16.sp)
-    }
-}
-
-@Composable
-fun RoundKey(label: String, size: Dp = 76.dp, primary: Boolean = false, onClick: () -> Unit) {
-    if (primary) {
-        Button(onClick = onClick, shape = CircleShape, modifier = Modifier.size(size), contentPadding = PaddingValues(0.dp)) {
-            Text(label, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
-    } else {
-        FilledTonalButton(onClick = onClick, shape = CircleShape, modifier = Modifier.size(size), contentPadding = PaddingValues(0.dp)) {
-            Text(label, fontSize = 24.sp)
+        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Movie, null, Modifier.size(20.dp), tint = Pal.amber)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(st.optString("title").ifBlank { "Видео на ТВ" }, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (dur > 0) Hint("${humanTime(pos)} / ${humanTime(dur)}")
+            }
+            IconButton(onClick = { scope.tv { it.get("/cmd", mapOf("c" to "playpause")) } }) {
+                Icon(if (st.optBoolean("playing")) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Пауза/плей")
+            }
         }
     }
 }
 
-// ---------------------------------------------------------------- Cast
+@Composable
+fun NowPlayingCard(st: JSONObject) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    val dur = st.optLong("duration")
+    val pos = st.optLong("position")
+    Panel(Modifier.fillMaxWidth(), color = Pal.cardHigh) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Dot(Pal.amber)
+                Text("  СЕЙЧАС НА ТВ", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Pal.amber)
+            }
+            Text(
+                st.optString("title").ifBlank { "Видео" }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)
+            )
+            if (dur > 0) {
+                val v = if (dragging) dragValue else (pos.toFloat() / dur).coerceIn(0f, 1f)
+                Slider(
+                    value = v,
+                    onValueChange = { dragging = true; dragValue = it },
+                    onValueChangeFinished = {
+                        val target = (dragValue * dur).toLong()
+                        dragging = false
+                        scope.tv { it.get("/cmd", mapOf("c" to "seek", "ms" to target.toString())) }
+                    },
+                    colors = SliderDefaults.colors(thumbColor = Pal.amber, activeTrackColor = Pal.amber, inactiveTrackColor = Pal.key)
+                )
+                Row {
+                    Hint(humanTime(if (dragging) (dragValue * dur).toLong() else pos), Modifier.weight(1f))
+                    Hint(humanTime(dur))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = {
+                    scope.tv { it.get("/cmd", mapOf("c" to "stop")) }
+                    StreamService.stop(ctx)
+                }) { Icon(Icons.Rounded.Stop, "Остановить", tint = Pal.muted) }
+                IconButton(onClick = { scope.tv { it.get("/cmd", mapOf("c" to "rew", "ms" to "30000")) } }) {
+                    Icon(Icons.Rounded.Replay30, "−30 с", Modifier.size(30.dp))
+                }
+                RemoteKey(Modifier.size(64.dp), CircleShape, color = Pal.amber, pressedColor = Color(0xFFD99128),
+                    onPress = { scope.tv { it.get("/cmd", mapOf("c" to "playpause")) } }) {
+                    Icon(
+                        if (st.optBoolean("playing")) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Пауза/плей",
+                        Modifier.size(34.dp), tint = Pal.onAmber
+                    )
+                }
+                IconButton(onClick = { scope.tv { it.get("/cmd", mapOf("c" to "fwd", "ms" to "30000")) } }) {
+                    Icon(Icons.Rounded.Forward30, "+30 с", Modifier.size(30.dp))
+                }
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Cast («Кино»)
 
 @Composable
 fun CastScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<JSONObject?>(null) }
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
     var link by remember { mutableStateOf("") }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -637,181 +850,167 @@ fun CastScreen() {
             scope.tv { Actions.cast(ctx, it, uri) }
         }
     }
-
-    LaunchedEffect(AppState.tv, AppState.visible) {
-        if (!AppState.visible) return@LaunchedEffect
-        while (true) {
-            val c = AppState.client
-            if (c != null) status = withContext(Dispatchers.IO) { runCatching { c.get("/status") }.getOrNull() }
-            status?.let { st ->
-                if (st.optBoolean("active") && st.optInt("count") == Series.episodes.size && Series.episodes.size > 1) {
-                    Series.current = st.optInt("index", Series.current)
-                } else if (st.optInt("seriesCount") == Series.episodes.size && Series.episodes.size > 1) {
-                    Series.current = st.optInt("seriesIndex", Series.current)
-                }
-            }
-            // Poll often only while something is playing.
-            delay(if (status?.optBoolean("active") == true) 1000 else 4000)
+    fun openLink() {
+        val l = link.trim()
+        if (!l.startsWith("http")) return
+        val host = Uri.parse(l).host.orEmpty()
+        if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(l)) {
+            scope.tv { Actions.openLink(it, l) }
+        } else {
+            // A page: find the videos on it and let me choose.
+            BrowserActivity.open(ctx, l, auto = true)
         }
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ---- Online cinemas → TV (choose a film like in the app, it plays on the TV)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("📺 Онлайн-кинотеатр на ТВ", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "1) Нажмите сервис  2) выберите фильм или серию и нажмите ▶  3) видео само откроется на ТВ. " +
-                        "ТВ только показывает видео — не тормозит, а телефоном можно пользоваться.",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                var sitesTick by remember { mutableStateOf(0) }
-                val sites = remember(sitesTick, AppState.visible) { Actions.sites(ctx) }
-                sites.chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { site ->
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(64.dp)
-                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp))
-                                    .pointerInput(site.url) {
-                                        detectTapGestures(
-                                            onTap = { BrowserActivity.open(ctx, site.url) },
-                                            onLongPress = {
-                                                Actions.removeSite(ctx, site.url)
-                                                sitesTick++
-                                                AppState.message = "«${site.name}» убрано из списка"
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "🎬 ${site.name}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
+        val st = AppState.nowPlaying
+        if (st != null && st.optBoolean("active")) NowPlayingCard(st)
+
+        if (Series.episodes.size > 1) SeriesCard()
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile(Icons.Rounded.VideoLibrary, "Фильм с телефона", "из галереи и загрузок", Modifier.weight(1f), accent = true) {
+                pick.launch(arrayOf("video/*", "audio/*"))
+            }
+            Tile(Icons.Rounded.PhoneAndroid, "Из приложения", "Etnomedia, Sakura…", Modifier.weight(1f)) {
+                AppState.tab = 1
+            }
+        }
+
+        // ---- Online cinemas → TV
+        SectionTitle("Онлайн-кинотеатры")
+        var sitesTick by remember { mutableIntStateOf(0) }
+        val sites = remember(sitesTick, AppState.visible) { Actions.sites(ctx) }
+        (sites.map { it as Actions.Site? } + listOf(null)).chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { site ->
+                    val m = Modifier.weight(1f).height(58.dp)
+                    if (site == null) {
+                        Row(
+                            m.clip(RoundedCornerShape(16.dp)).border(1.dp, Pal.line, RoundedCornerShape(16.dp))
+                                .clickable { BrowserActivity.open(ctx, null) }.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = Pal.muted)
+                            Text("Другой сайт", fontSize = 14.sp, color = Pal.muted, modifier = Modifier.padding(start = 8.dp))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                OutlinedButton(onClick = { BrowserActivity.open(ctx, null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("＋ Другой сайт (кнопка ★ в браузере добавит его сюда)")
-                }
-                Button(onClick = { AppState.tab = 1 }, modifier = Modifier.fillMaxWidth()) {
-                    Text("📱 Выбрать приложение (Etnomedia, Sakura…) → на ТВ")
-                }
-            }
-        }
-
-        Button(onClick = { pick.launch(arrayOf("video/*", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("🎬 Выбрать фильм на телефоне", fontSize = 17.sp)
-        }
-        Text(
-            "Скачанные фильмы и видео из Telegram: откройте видео → «Поделиться» (или «Открыть в…») → PultTV Пульт → «Смотреть на ТВ». " +
-                "Фильм идёт с телефона по Wi-Fi: можно пользоваться телефоном, играть, гасить экран — показ не прервётся. Не выключайте только Wi-Fi.",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        // Which player opens the video on the TV
-        Text("Плеер на ТВ", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("just" to "Just Player", "pultv" to "PultTV", "ask" to "Выбрать на ТВ").forEach { (m, label) ->
-                if (AppState.tvPlayer == m) Button(onClick = {}) { Text(label, fontSize = 13.sp, maxLines = 1) }
-                else OutlinedButton(onClick = { AppState.setPlayer(ctx, m) }) { Text(label, fontSize = 13.sp, maxLines = 1) }
-            }
-        }
-        Text(
-            "Ползунок и перемотка ниже работают со встроенным плеером. В Just Player управляйте кнопками ⏯ ⏪ ⏩ на вкладке «Пульт».",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        if (Series.episodes.size > 1) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Сериал из торрента — серий: ${Series.episodes.size}", fontWeight = FontWeight.SemiBold)
-                    Text(Series.episodes.getOrNull(Series.current)?.title.orEmpty(), fontSize = 13.sp, maxLines = 2)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = Series.hasPrev(), onClick = {
-                            scope.tv { Actions.playEpisode(it, Series.current - 1) }
-                        }) { Text("⏮ Прошлая") }
-                        Button(enabled = Series.hasNext(), onClick = {
-                            scope.tv { Actions.playEpisode(it, Series.current + 1) }
-                        }) { Text("Следующая серия ⏭") }
-                    }
-                    var open by remember { mutableStateOf(false) }
-                    TextButton(onClick = { open = !open }) { Text(if (open) "Скрыть список" else "Все серии") }
-                    if (open) {
-                        Series.episodes.forEachIndexed { n, ep ->
-                            TextButton(onClick = { scope.tv { Actions.playEpisode(it, n) } }) {
-                                Text((if (n == Series.current) "▶ " else "") + ep.title, fontSize = 13.sp, maxLines = 2)
-                            }
+                    } else {
+                        Row(
+                            m.clip(RoundedCornerShape(16.dp)).background(Pal.card)
+                                .pointerInput(site.url) {
+                                    detectTapGestures(
+                                        onTap = { BrowserActivity.open(ctx, site.url) },
+                                        onLongPress = {
+                                            Actions.removeSite(ctx, site.url)
+                                            sitesTick++
+                                            AppState.message = "«${site.name}» убрано из списка"
+                                        }
+                                    )
+                                }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Language, null, Modifier.size(20.dp), tint = Pal.amber)
+                            Text(
+                                site.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp)
+                            )
                         }
                     }
                 }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+        Hint("Выберите фильм на сайте и нажмите ▶ — он откроется на ТВ. Удержание убирает сайт, ★ в браузере добавляет.")
 
-        val st = status
-        if (st != null && st.optBoolean("active")) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Сейчас на ТВ: ${st.optString("title")}", fontWeight = FontWeight.SemiBold, maxLines = 2)
-                    val dur = st.optLong("duration")
-                    val pos = st.optLong("position")
-                    if (dur > 0) {
-                        val v = if (dragging) dragValue else (pos.toFloat() / dur).coerceIn(0f, 1f)
-                        Slider(
-                            value = v,
-                            onValueChange = { dragging = true; dragValue = it },
-                            onValueChangeFinished = {
-                                val target = (dragValue * dur).toLong()
-                                dragging = false
-                                scope.tv { it.get("/cmd", mapOf("c" to "seek", "ms" to target.toString())) }
-                            }
-                        )
-                        Text("${humanTime(if (dragging) (dragValue * dur).toLong() else pos)} / ${humanTime(dur)}", fontSize = 13.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("−30с") { scope.tv { it.get("/cmd", mapOf("c" to "rew", "ms" to "30000")) } }
-                        Pill(if (st.optBoolean("playing")) "⏸" else "▶") { scope.tv { it.get("/cmd", mapOf("c" to "playpause")) } }
-                        Pill("+30с") { scope.tv { it.get("/cmd", mapOf("c" to "fwd", "ms" to "30000")) } }
-                    }
-                    OutlinedButton(onClick = {
-                        scope.tv { it.get("/cmd", mapOf("c" to "stop")) }
-                        StreamService.stop(ctx)
-                    }) { Text("⏹ Остановить") }
-                }
-            }
-        }
-
-        HorizontalDivider()
-        Text("Ссылка (YouTube, сайт, mp4, m3u8…)", fontWeight = FontWeight.SemiBold)
+        // ---- Link
+        SectionTitle("Ссылка")
         OutlinedTextField(
             value = link, onValueChange = { link = it }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), label = { Text("https://…") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("YouTube, сайт с фильмом, mp4, m3u8") },
+            leadingIcon = { Icon(Icons.Rounded.Link, null) },
+            trailingIcon = {
+                IconButton(enabled = link.trim().startsWith("http"), onClick = { openLink() }) {
+                    Icon(Icons.Rounded.Send, "Показать на ТВ", tint = if (link.trim().startsWith("http")) Pal.amber else Pal.muted)
+                }
+            },
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { openLink() })
         )
-        OutlinedButton(enabled = link.startsWith("http"), onClick = {
-            val l = link.trim()
-            val host = Uri.parse(l).host.orEmpty()
-            if (host.contains("youtube.com") || host.contains("youtu.be") || Actions.isMediaLink(l)) {
-                scope.tv { Actions.openLink(it, l) }
-            } else {
-                // A page: find the videos on it and let me choose.
-                BrowserActivity.open(ctx, l, auto = true)
-            }
-        }) {
-            Text("Найти видео и показать на ТВ")
+
+        // ---- Player
+        SectionTitle("Плеер на ТВ")
+        Segmented(
+            listOf("just" to "Just Player", "pultv" to "Встроенный", "ask" to "Спросить"),
+            AppState.tvPlayer, Modifier.fillMaxWidth()
+        ) { AppState.setPlayer(ctx, it) }
+        if (AppState.tvPlayer == "just") Hint("В Just Player перематывайте кнопками ⏪ ⏩ на вкладке «Пульт».")
+
+        Expandable("Как смотреть из Telegram и загрузок", Icons.Rounded.HelpOutline) {
+            Hint(
+                "Откройте видео → «Поделиться» или «Открыть в…» → PultTV Пульт → «Смотреть на ТВ». " +
+                    "Видео идёт с телефона по Wi-Fi: телефоном можно пользоваться и даже погасить экран. Не выключайте только Wi-Fi."
+            )
+            Hint(
+                "Ссылку на страницу с фильмом PultTV разберёт сам: найдёт видео (и в плеерах вроде Kodik) и покажет список, если их несколько."
+            )
         }
-        Text(
-            "Ссылка на страницу с фильмом/серией — PultTV сам найдёт видео на ней (и в плеерах вроде Kodik) и покажет список, если их несколько. YouTube откроется в YouTube на ТВ. Из любого приложения или браузера: «Поделиться» → PultTV Пульт.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        VSpace(8.dp)
+    }
+}
+
+@Composable
+fun SeriesCard() {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    Panel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.PlaylistPlay, null, tint = Pal.amber)
+                Text(
+                    "Сериал · серия ${Series.current + 1} из ${Series.episodes.size}", fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+            }
+            Hint(Series.episodes.getOrNull(Series.current)?.title.orEmpty())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = Series.hasPrev(), modifier = Modifier.weight(1f),
+                    onClick = { scope.tv { Actions.playEpisode(it, Series.current - 1) } }
+                ) { Icon(Icons.Rounded.SkipPrevious, null); Text(" Прошлая") }
+                Button(
+                    enabled = Series.hasNext(), modifier = Modifier.weight(1f),
+                    onClick = { scope.tv { Actions.playEpisode(it, Series.current + 1) } }
+                ) { Text("Следующая ") ; Icon(Icons.Rounded.SkipNext, null) }
+            }
+            TextButton(onClick = { open = !open }) {
+                Text(if (open) "Скрыть серии" else "Все серии")
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+            }
+            if (open) {
+                Series.episodes.forEachIndexed { n, ep ->
+                    val cur = n == Series.current
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (cur) Pal.amberDeep else Color.Transparent)
+                            .clickable { scope.tv { Actions.playEpisode(it, n) } }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${n + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = if (cur) Pal.amber else Pal.muted, modifier = Modifier.width(30.dp)
+                        )
+                        Text(ep.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -822,7 +1021,7 @@ fun FilesScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var tvFiles by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.tv {
@@ -838,16 +1037,27 @@ fun FilesScreen() {
         tvFiles = if (arr == null) emptyList() else List(arr.length()) { arr.getJSONObject(it) }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             enabled = AppState.transfer == null,
             onClick = { pick.launch(arrayOf("*/*")) },
-            modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) { Text("📤 Отправить файлы на ТВ", fontSize = 17.sp) }
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Icon(Icons.Rounded.Upload, null)
+            Text("  Отправить файлы на ТВ", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Файлы на ТВ (${tvFiles.size})", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { reload++ }) { Text("Обновить") }
+        SectionTitle("На телевизоре · ${tvFiles.size}") {
+            IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Обновить", tint = Pal.muted) }
+        }
+        if (tvFiles.isEmpty()) {
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(40.dp), tint = Pal.line)
+                    Hint("Здесь будут файлы, отправленные на ТВ", Modifier.padding(top = 8.dp))
+                }
+            }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(tvFiles, key = { it.optString("name") }) { f ->
@@ -855,22 +1065,27 @@ fun FilesScreen() {
                 val ext = name.substringAfterLast('.', "").lowercase()
                 val isApk = ext == "apk"
                 val isMedia = ext in setOf("mp4", "mkv", "avi", "mov", "webm", "ts", "m4v", "3gp", "flv", "mp3", "m4a", "aac", "flac", "wav", "ogg")
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(name, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                        Text(humanSize(f.optLong("size")), fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
+                Panel(Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                        ListRow(
+                            if (isApk) Icons.Rounded.Android else if (isMedia) Icons.Rounded.Movie else Icons.Rounded.Description,
+                            name, humanSize(f.optLong("size"))
+                        ) {
+                            IconButton(onClick = {
                                 scope.tv {
                                     val r = it.get("/openfile", mapOf("name" to name), 180_000)
                                     if (r.optBoolean("install")) Actions.watchInstall(it, r.optInt("seq", -1))
                                 }
                             }) {
-                                Text(if (isApk) "Установить" else if (isMedia) "▶ Смотреть" else "Открыть на ТВ")
+                                Icon(
+                                    if (isApk) Icons.Rounded.GetApp else if (isMedia) Icons.Rounded.PlayArrow else Icons.Rounded.OpenInNew,
+                                    if (isApk) "Установить" else if (isMedia) "Смотреть" else "Открыть на ТВ",
+                                    tint = Pal.amber
+                                )
                             }
-                            TextButton(onClick = {
-                                scope.tv { it.get("/delete", mapOf("name" to name)); reload++ }
-                            }) { Text("Удалить") }
+                            IconButton(onClick = { scope.tv { it.get("/delete", mapOf("name" to name)); reload++ } }) {
+                                Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = Pal.muted)
+                            }
                         }
                     }
                 }
@@ -893,54 +1108,59 @@ fun AppsScreen() {
         if (uri != null) scope.tv { Actions.sendApkFile(ctx, it, uri) }
     }
 
-    var tvMode by remember { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AppsModeSwitch(tvMode) { tvMode = it }
-        if (tvMode) {
+    var mode by remember { mutableStateOf("tv") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Segmented(
+            listOf("tv" to "На телевизоре", "phone" to "С телефона"), mode, Modifier.fillMaxWidth(),
+            icons = mapOf("tv" to Icons.Rounded.Tv, "phone" to Icons.Rounded.PhoneAndroid)
+        ) { mode = it }
+        if (mode == "tv") {
             TvAppsSection()
         } else {
-        Button(
-            enabled = AppState.transfer == null,
-            onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("📦 Выбрать APK-файл и установить на ТВ") }
-        Text(
-            "«Открыть на ТВ» — приложение запустится на телевизоре (если его там нет — PultTV перешлёт и установит). " +
-                "Так можно смотреть приложения без кнопки трансляции (Etnomedia и др.). Не все телефонные приложения работают на ТВ.",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), label = { Text("Поиск приложения") }
-        )
-        val list = apps
-        if (list == null) {
-            Text("Загружаю список…")
-        } else {
-            val filtered = list.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(filtered, key = { it.pkg }) { app ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIcon(app.pkg)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(app.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text(
-                                humanSize(app.size) + if (app.files.size > 1) " · ${app.files.size} части" else "",
-                                fontSize = 12.sp
-                            )
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), placeholder = { Text("Поиск приложения") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                shape = RoundedCornerShape(16.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Hint("Откроется на ТВ. Если его там нет — PultTV установит.", Modifier.weight(1f))
+                TextButton(
+                    enabled = AppState.transfer == null,
+                    onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }
+                ) { Text("APK-файл") }
+            }
+            val list = apps
+            if (list == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Pal.amber, strokeWidth = 2.dp)
+                    Hint("  Загружаю список…")
+                }
+            } else {
+                val filtered = list.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    items(filtered, key = { it.pkg }) { app ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppIcon(app.pkg)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(app.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Hint(humanSize(app.size) + if (app.files.size > 1) " · ${app.files.size} части" else "")
+                            }
+                            FilledTonalButton(
+                                enabled = AppState.transfer == null,
+                                onClick = { scope.tv { Actions.openAppOnTv(it, app) } },
+                                contentPadding = PaddingValues(horizontal = 14.dp)
+                            ) {
+                                Icon(Icons.Rounded.Tv, null, Modifier.size(18.dp), tint = Pal.amber)
+                                Text("  На ТВ")
+                            }
                         }
-                        OutlinedButton(
-                            enabled = AppState.transfer == null,
-                            onClick = { scope.tv { Actions.openAppOnTv(it, app) } }
-                        ) { Text("Открыть на ТВ") }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -955,9 +1175,9 @@ fun AppIcon(pkg: String) {
     }
     val img = icon
     if (img != null) {
-        Image(img, contentDescription = null, modifier = Modifier.size(40.dp))
+        Image(img, contentDescription = null, modifier = Modifier.size(44.dp))
     } else {
-        Box(Modifier.size(40.dp))
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Pal.card))
     }
 }
 
@@ -974,16 +1194,18 @@ fun ShareDialog() {
     val isMedia = p.mime.startsWith("video/") || p.mime.startsWith("audio/")
     AlertDialog(
         onDismissRequest = { AppState.shared = emptyList() },
+        containerColor = Pal.card,
+        icon = { Icon(Icons.Rounded.Tv, null, tint = Pal.amber) },
         title = { Text("Отправить на ТВ") },
         text = { Text(if (tvReady) p.name else "Сначала подключитесь к телевизору, затем снова нажмите «Поделиться».") },
         confirmButton = {
             if (tvReady) {
                 Column(horizontalAlignment = Alignment.End) {
                     if (isMedia) {
-                        TextButton(onClick = {
+                        Button(onClick = {
                             AppState.shared = emptyList()
                             scope.tv { Actions.cast(ctx, it, p.uri) }
-                        }) { Text("▶ Смотреть на ТВ") }
+                        }) { Icon(Icons.Rounded.PlayArrow, null); Text(" Смотреть на ТВ") }
                     }
                     TextButton(onClick = {
                         AppState.shared = emptyList()

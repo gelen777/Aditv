@@ -9,7 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -78,7 +78,7 @@ class SeriesActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         isOpen = true
         take(intent)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Screen() } }
+        setContent { TvTheme { Screen() } }
         if (savedInstanceState == null) play(current)
     }
 
@@ -178,41 +178,56 @@ class SeriesActivity : ComponentActivity() {
             try { focus.requestFocus() } catch (_: Exception) {}
         }
         Column(
-            Modifier.fillMaxSize().background(Color(0xFF0F172A)).padding(horizontal = 48.dp, vertical = 28.dp)
+            Modifier.fillMaxSize().background(Pal.bg).padding(horizontal = 48.dp, vertical = 28.dp)
         ) {
-            Text("Серии (${items.size})", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            TvLabel("Сериал")
             Text(
-                "Выберите серию кнопками пульта и нажмите OK. Следующая серия включится сама.",
-                color = Color(0xFF94A3B8), fontSize = 16.sp, modifier = Modifier.padding(bottom = 12.dp)
+                "Серии · ${items.size}", color = Pal.text, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 2.dp)
             )
-            LazyColumn(state = state, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Выберите серию и нажмите OK. Следующая включится сама.",
+                color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(top = 2.dp, bottom = 16.dp)
+            )
+            LazyColumn(state = state, modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(items) { n, item ->
                     var focused by remember { mutableStateOf(false) }
+                    val cur = n == current
                     Button(
                         onClick = { play(n) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .then(if (n == current) Modifier.focusRequester(focus) else Modifier)
+                            .then(if (cur) Modifier.focusRequester(focus) else Modifier)
                             .onFocusChanged { focused = it.isFocused }
                             .border(
-                                width = if (focused) 3.dp else 0.dp,
-                                color = if (focused) Color.White else Color.Transparent,
+                                width = 2.dp,
+                                color = if (focused) Color.White.copy(alpha = 0.9f) else Color.Transparent,
                                 shape = RoundedCornerShape(16.dp)
                             ),
                         shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = when {
-                                focused -> Color(0xFF2563EB)
-                                n == current -> Color(0xFF1E3A5F)
-                                else -> Color(0xFF334155)
+                                focused -> Pal.amber
+                                cur -> Pal.amberDeep
+                                else -> Pal.panel
                             },
-                            contentColor = Color.White
+                            contentColor = if (focused) Pal.onAmber else Pal.text
                         )
                     ) {
                         Text(
-                            (if (n == current) "▶ " else "${n + 1}. ") + item.second,
-                            fontSize = 18.sp, maxLines = 2, modifier = Modifier.fillMaxWidth()
+                            if (cur) "▶" else "${n + 1}", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                            color = when {
+                                focused -> Pal.onAmber
+                                cur -> Pal.amber
+                                else -> Pal.muted
+                            },
+                            modifier = Modifier.width(44.dp)
+                        )
+                        Text(item.second, fontSize = 18.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                        if (cur) Text(
+                            "сейчас", fontSize = 13.sp,
+                            color = if (focused) Pal.onAmber else Pal.amber
                         )
                     }
                 }
