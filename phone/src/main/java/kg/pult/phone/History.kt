@@ -153,7 +153,8 @@ object History {
             entries = (listOf(e) + entries.filter {
                 it.id != id &&
                     // a card of the same app file that got the file name instead of the title (older versions)
-                    !(appFile && it.url.startsWith("content:") && it.pkg == e.pkg && it.title.endsWith(".m3u8", true))
+                    !(appFile && it.url.startsWith("content:") && it.title.endsWith(".m3u8", true)) &&
+                    !(appFile && it.url.startsWith("content:") && it.title == e.title && Uri.parse(it.url).authority == Uri.parse(url).authority)
             }).take(MAX)
             currentId = id
         }
@@ -341,6 +342,8 @@ object History {
     fun resume(c: Context, client: TvClient, e: Watched, fromStart: Boolean = false) {
         PultLog.add("история: продолжаю «${e.name}» с ${humanTime(if (fromStart) 0 else e.pos)}")
         currentId = e.id
+        // Same card again: keep where it came from (app, its icon, the page).
+        if (e.source.isNotBlank()) setSource(e.source, e.pkg.ifBlank { null }, e.page.ifBlank { null })
         val pos = if (fromStart) 0L else (e.pos - 5_000).coerceAtLeast(0)
         val headers = try {
             val j = JSONObject(e.headers.ifBlank { "{}" })
