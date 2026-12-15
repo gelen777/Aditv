@@ -104,6 +104,7 @@ object PlayerPref {
     fun cycle(c: Context): String {
         val next = modes[(modes.indexOf(get(c)) + 1) % modes.size]
         c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putString("player", next).apply()
+        AskMemory.clear(c)
         return next
     }
 
@@ -161,6 +162,50 @@ object JustPlayerInstaller {
                 busy = false
             }
         }, "just-install").start()
+    }
+}
+
+/**
+ * «Всегда спрашивать» for a series: the player picked in «Чем открыть видео» is used again for the next
+ * videos during 3 hours, so episodes open right away without asking each time.
+ */
+object AskMemory {
+    private const val KEEP = 3 * 3600_000L
+
+    fun get(c: Context): String? {
+        val p = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
+        val pkg = p.getString("askChoice", null) ?: return null
+        return if (System.currentTimeMillis() - p.getLong("askChoiceAt", 0) < KEEP) pkg else null
+    }
+
+    fun set(c: Context, pkg: String) {
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit()
+            .putString("askChoice", pkg).putLong("askChoiceAt", System.currentTimeMillis()).apply()
+        TvLog.add("плеер выбран: $pkg — следующие видео 3 часа откроются в нём без вопроса")
+    }
+
+    /** Keeps the choice alive while videos keep coming. */
+    fun touch(c: Context) {
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().putLong("askChoiceAt", System.currentTimeMillis()).apply()
+    }
+
+    fun clear(c: Context) {
+        c.getSharedPreferences("pult", Context.MODE_PRIVATE).edit().remove("askChoice").apply()
+    }
+
+    fun sender(c: Context): android.content.IntentSender =
+        android.app.PendingIntent.getBroadcast(
+            c, 7, Intent(c, ChoiceReceiver::class.java),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or (if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+        ).intentSender
+}
+
+/** Learns which player was picked in «Чем открыть видео». */
+class ChoiceReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        @Suppress("DEPRECATION")
+        val cn = i.getParcelableExtra<android.content.ComponentName>(Intent.EXTRA_CHOSEN_COMPONENT) ?: return
+        AskMemory.set(c, if (cn.packageName == c.packageName) "pultv" else cn.packageName)
     }
 }
 
@@ -230,8 +275,8 @@ object ExternalPlayer {
         val ownLabeled = android.content.pm.LabeledIntent(own, c.packageName, "Встроенный плеер PultTV", c.applicationInfo.icon)
         val all = firsts + others
         TvLog.add("выбор плеера: " + (all.map { it.`package` } + "PultTV").joinToString())
-        val main = all.firstOrNull() ?: return Intent.createChooser(own, "Чем открыть видео")
-        return Intent.createChooser(main, "Чем открыть видео")
+        val main = all.firstOrNull() ?: return Intent.createChooser(own, "Чем открыть видео", AskMemory.sender(c))
+        return Intent.createChooser(main, "Чем открыть видео", AskMemory.sender(c))
             .putExtra(Intent.EXTRA_INITIAL_INTENTS, (all.drop(1) + ownLabeled).toTypedArray<android.os.Parcelable>())
     }
 
@@ -300,7 +345,33 @@ object ExternalPlayer {
                     false
                 }
             }
-            "ask" -> chooser()
+            "ask" -> {
+                // The player picked for the previous episode: open right away.
+                val keep = AskMemory.get(c)
+                val direct = if (keep != null && keep != "pultv" && isInstalled(c, keep)) resolvable(c, keep, url, mime) else null
+                when {
+                    keep == "pultv" -> {
+                        AskMemory.touch(c)
+                        TvLog.add("как в прошлый раз: встроенный плеер PultTV")
+                        false
+                    }
+                    direct != null -> try {
+                        val go = Intent(i).setPackage(keep)
+                        go.setDataAndType(direct.data, direct.type)
+                        Ui.start(c, go)
+                        AskMemory.touch(c)
+                        TvLog.add("как в прошлый раз: $keep")
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(c, "Открываю в том же плеере, что и прошлую серию", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        true
+                    } catch (e: Exception) {
+                        lastError = e.message
+                        chooser()
+                    }
+                    else -> chooser()
+                }
+            }
             else -> false
         }
     }

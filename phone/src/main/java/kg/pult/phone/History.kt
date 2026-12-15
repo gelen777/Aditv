@@ -93,6 +93,9 @@ object History {
         pending = Src(label, pkg.orEmpty(), page.orEmpty(), System.currentTimeMillis())
     }
 
+    /** Package of the app the next video comes from (if it was set just now). */
+    fun pendingPkg(): String? = pending?.takeIf { System.currentTimeMillis() - it.at < 60_000 }?.pkg?.takeIf { it.isNotBlank() }
+
     /** Name of an app by its package («Lampa», «HDVideoBox»…). */
     fun appName(c: Context, pkg: String): String = try {
         val pm = c.packageManager

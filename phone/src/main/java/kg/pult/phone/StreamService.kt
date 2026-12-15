@@ -466,6 +466,16 @@ class StreamService : Service() {
             return s
         }
 
+        /** Updates the notification (what plays now, the button back to the app of the series). */
+        fun refresh(c: Context) {
+            if (server?.isAlive != true) return
+            try {
+                val i = Intent(c, StreamService::class.java)
+                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+            } catch (_: Exception) {
+            }
+        }
+
         fun stop(c: Context) {
             server?.stop()
             server = null
@@ -494,13 +504,32 @@ class StreamService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val n = builder
-            .setContentTitle("Трансляция на ТВ")
-            .setContentText("Видео передаётся с телефона на телевизор")
+        val now = History.entries.firstOrNull { it.id == History.currentId } ?: History.entries.firstOrNull()
+        builder
+            .setContentTitle(now?.let { "На ТВ: ${it.name}" } ?: "Трансляция на ТВ")
+            .setContentText(
+                if (now?.pkg?.isNotBlank() == true) "Следующую серию выберите в «${now.source}» → Открыть в PultTV"
+                else "Видео передаётся с телефона на телевизор"
+            )
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(open)
             .setOngoing(true)
-            .build()
+        // A button to go back to the app of the series (HD AlfaBox…) for the next episode.
+        now?.pkg?.takeIf { it.isNotBlank() }?.let { pkg ->
+            packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
+                val pi = PendingIntent.getActivity(
+                    this, 1, launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                builder.addAction(
+                    Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat),
+                        "Следующая серия → ${now.source}", pi
+                    ).build()
+                )
+            }
+        }
+        val n = builder.build()
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)

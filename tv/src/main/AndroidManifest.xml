@@ -102,6 +102,10 @@
         </service>
 
         <receiver
+            android:name=".ChoiceReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>

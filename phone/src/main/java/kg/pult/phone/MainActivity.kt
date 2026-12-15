@@ -174,9 +174,19 @@ class MainActivity : ComponentActivity() {
             b.keySet().forEach { key -> b.getString(key)?.let { headers[key] = it } }
         }
         AppState.tab = 2
+        val fromApp = History.pendingPkg()
         scope.launch(Dispatchers.IO) {
             try {
                 Actions.castExternal(this@MainActivity, c, uri, i.type, title, headers)
+                StreamService.refresh(this@MainActivity)
+                // Back to the app the video came from (HD AlfaBox…): the next episode is one tap away there.
+                val ok = AppState.message.orEmpty().startsWith("▶")
+                if (ok && fromApp != null && AppState.keepAlive.isEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        android.widget.Toast.makeText(this@MainActivity, AppState.message, android.widget.Toast.LENGTH_SHORT).show()
+                        moveTaskToBack(true)
+                    }
+                }
             } catch (e: Exception) {
                 AppState.message = AppState.friendly(e)
             }
