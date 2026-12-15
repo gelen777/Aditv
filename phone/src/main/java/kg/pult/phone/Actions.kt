@@ -464,7 +464,7 @@ object Actions {
         play(client, mapOf("url" to "http://$ip:$STREAM_PORT/p/$pl/index.m3u8", "title" to name, "mime" to "application/vnd.apple.mpegurl"))
         AppState.tab = 2
         AppState.message = "▶ «$name» — на ТВ"
-        return true
+        return HLS_DONE
     }
 
     /** Address the TV can open: torrent servers on the phone (127.0.0.1) go through the phone. */
