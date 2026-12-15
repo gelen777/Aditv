@@ -314,7 +314,7 @@ private class ReadAhead(
                 input = null
                 if (closed || (endExclusive >= 0 && pos >= endExclusive)) break
                 if (++fails > MAX_FAILS) break
-                PultLog.add("торрент: поток прервался на ${pos / (1024 * 1024)} МБ, продолжаю с того же места ($fails)")
+                PultLog.add("поток прервался на ${pos / (1024 * 1024)} МБ, продолжаю с того же места ($fails)")
                 Thread.sleep(1000)
             }
         } catch (_: InterruptedException) {

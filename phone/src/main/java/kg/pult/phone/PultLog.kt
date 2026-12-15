@@ -29,7 +29,10 @@ object PultLog {
         RegexOption.IGNORE_CASE
     )
 
-    fun isProblem(line: String) = problem.containsMatchIn(line)
+    /** Normal answers that only contain the word "error" / «ошибка» with an empty value. */
+    private val notProblem = Regex("\"externalError\":\"\"|ошибка=null|ошибка=$|\"error\":\"\"")
+
+    fun isProblem(line: String) = problem.containsMatchIn(line.replace(notProblem, ""))
 
     /** Loads the saved journal; called once when the app starts. */
     @Synchronized

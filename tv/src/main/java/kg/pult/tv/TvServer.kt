@@ -159,7 +159,7 @@ class TvServer private constructor(private val ctx: Context) : NanoHTTPD(Proto.P
                 }
                 val external = player != "" && player != "pultv" &&
                     ExternalPlayer.open(ctx, player, url, p["title"], p["headers"], p["mime"], pos)
-                TvLog.add("внешний плеер открыт=$external, Just Player установлен=$justInstalled, ошибка=${ExternalPlayer.lastError}")
+                TvLog.add("внешний плеер открыт=$external, Just Player установлен=$justInstalled" + (ExternalPlayer.lastError?.let { ", ошибка: $it" } ?: ""))
                 if (!external) PlayerActivity.start(ctx, url, p["title"], p["headers"], p["mime"], p["list"], p["start"]?.toIntOrNull() ?: 0, pos)
                 ok(
                     JSONObject().put("player", if (external) player else "pultv")

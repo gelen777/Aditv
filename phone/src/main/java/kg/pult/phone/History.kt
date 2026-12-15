@@ -181,16 +181,30 @@ object History {
         val e = entries.firstOrNull { it.id == id }
         synchronized(this) { entries = entries.filter { it.id != id } }
         if (e != null && e.img.isNotBlank()) File(dir, e.img).delete()
+        if (e != null) playlistFile(e.url)?.delete()
         if (currentId == id) currentId = null
         save(force = true)
     }
 
     fun clear() {
-        entries.forEach { if (it.img.isNotBlank()) File(dir, it.img).delete() }
+        entries.forEach { if (it.img.isNotBlank()) File(dir, it.img).delete(); playlistFile(it.url)?.delete() }
         synchronized(this) { entries = emptyList() }
         currentId = null
         save(force = true)
     }
+
+    private fun playlistFile(url: String): File? {
+        val d = dir ?: return null
+        return File(d, "pl_" + Integer.toHexString(url.hashCode()) + url.length.toString(16) + ".m3u8")
+    }
+
+    /** Copy of an app's HLS playlist (its file is readable only for a while) — to continue later. */
+    fun savePlaylist(url: String, text: String) {
+        val f = playlistFile(url) ?: return
+        thread(name = "history-playlist") { try { f.writeText(text, Charsets.UTF_8) } catch (_: Exception) {} }
+    }
+
+    fun savedPlaylist(url: String): String? = try { playlistFile(url)?.takeIf { it.exists() }?.readText(Charsets.UTF_8) } catch (e: Exception) { null }
 
     fun imageFile(e: Watched): File? = if (e.img.isBlank()) null else File(dir, e.img).takeIf { it.exists() }
 
