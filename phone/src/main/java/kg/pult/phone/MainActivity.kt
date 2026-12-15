@@ -303,6 +303,7 @@ fun App() {
     ShareDialog()
     CrashDialog()
     if (AppState.journalOpen) JournalDialog { AppState.journalOpen = false }
+    KeepAliveDialog()
 }
 
 /** Keeps [AppState.nowPlaying] fresh: often while a video plays, rarely otherwise. */

@@ -8,6 +8,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -334,3 +336,58 @@ fun JournalDialog(close: () -> Unit) {
         dismissButton = { TextButton(onClick = { askClear = false }) { Text("Отмена") } },
     )
 }
+
+// ---------------------------------------------------------------- keep the video's app running
+
+/**
+ * The video depends on another app (HD AlfaBox, TorrServe, LAMPA) that Android may stop in the
+ * background: explain how to let it run, with a button to its settings.
+ */
+@Composable
+fun KeepAliveDialog() {
+    val ctx = LocalContext.current
+    val pkgs = AppState.keepAlive
+    if (pkgs.isEmpty()) return
+    val names = pkgs.map { History.appName(ctx, it) }
+    fun close() { AppState.keepAlive = emptyList() }
+    AlertDialog(
+        onDismissRequest = { close() },
+        containerColor = Pal.card,
+        title = { Text("Чтобы видео не останавливалось") },
+        text = {
+            Column(Modifier.verticalScrollCompat(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Видео идёт через «${names.joinToString("», «")}». Android выключает его в фоне, " +
+                        "и фильм на ТВ встаёт. Разрешите ему работать в фоне:",
+                    fontSize = 14.sp
+                )
+                Hint("1. Нажмите кнопку ниже → «Батарея» → «Без ограничений».")
+                Hint("2. Samsung: Настройки → Батарея → Ограничения в фоновом режиме → «Приложения, которые никогда не переходят в спящий режим» → добавьте его.")
+                Hint("3. Не смахивайте его из недавних — сворачивайте кнопкой «Домой».")
+                pkgs.forEachIndexed { n, p ->
+                    ListRow(Icons.Rounded.OpenInNew, "Настройки «${names[n]}»", "Батарея → Без ограничений", onClick = {
+                        try {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$p"))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    })
+                }
+                ListRow(Icons.Rounded.OpenInNew, "Спящие приложения (Samsung)", "Батарея → Ограничения в фоне", onClick = {
+                    try {
+                        ctx.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Exception) {
+                    }
+                })
+            }
+        },
+        confirmButton = { TextButton(onClick = { close() }) { Text("Готово") } },
+    )
+}
+
+private fun Modifier.verticalScrollCompat(): Modifier = composed { this.verticalScroll(rememberScrollState()) }

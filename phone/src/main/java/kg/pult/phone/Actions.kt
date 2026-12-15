@@ -45,6 +45,8 @@ object AppState {
     var shared by mutableStateOf<List<Uri>>(emptyList())
     var tab by mutableIntStateOf(0)
     var journalOpen by mutableStateOf(false)
+    /** Apps the video depends on that Android may stop in the background (shown as a dialog). */
+    var keepAlive by mutableStateOf<List<String>>(emptyList())
     var update by mutableStateOf<Updater.Remote?>(null)
     var tvVersion by mutableIntStateOf(0)
     /** True only while the app is on screen: no polling of the TV in the background. */
@@ -290,6 +292,41 @@ object Actions {
 
     /** Streams a video from the phone: the TV plays it directly from the phone. */
     /** Samsung and others may put apps to sleep; ask once to let PultTV keep streaming. */
+    /** Torrent servers that must keep running while a torrent plays on the TV. */
+    private val torrentApps = listOf(
+        "ru.yourok.torrserve", "ru.yourok.torrserve.server", "ru.yourok.torrserver", "com.matrix.torrserve",
+        "top.rootu.lampa", "com.lampa.torrserve"
+    )
+
+    private fun installed(c: Context, pkg: String) = try { c.packageManager.getApplicationInfo(pkg, 0); true } catch (e: Exception) { false }
+
+    /**
+     * The video comes from another app (HD AlfaBox serves it itself; TorrServe / LAMPA download the
+     * torrent). Android stops such apps in the background after a while — and the film stops.
+     * If that app is limited by battery saving, ask once to let it work in the background.
+     */
+    fun checkSourceApps(c: Context, url: String, viaApp: Boolean) {
+        val pm = c.getSystemService(android.os.PowerManager::class.java) ?: return
+        val src = History.entries.firstOrNull()?.pkg.orEmpty()
+        val pkgs = LinkedHashSet<String>()
+        if (src.isNotBlank() && (viaApp || Series.isTorrentStream(url))) pkgs.add(src)
+        if (Series.isTorrentStream(url) && (isPhoneLocal(url) || AppState.client?.let { isThisPhone(it, url) } == true)) {
+            torrentApps.filter { installed(c, it) }.forEach { pkgs.add(it) }
+        }
+        val limited = pkgs.filter { it != c.packageName && !pm.isIgnoringBatteryOptimizations(it) }
+        if (limited.isNotEmpty()) {
+            PultLog.add("в фоне ограничены экономией батареи: ${limited.joinToString { History.appName(c, it) }}")
+            // Remind at most once a day per app.
+            val prefs = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val ask = limited.filter { now - prefs.getLong("keepAlive_$it", 0) > 24 * 3600_000L }
+            if (ask.isNotEmpty()) {
+                prefs.edit().apply { ask.forEach { putLong("keepAlive_$it", now) } }.apply()
+                AppState.keepAlive = ask
+            }
+        }
+    }
+
     fun askNoBatterySaving(c: Context) {
         val prefs = c.getSharedPreferences("pult", Context.MODE_PRIVATE)
         if (prefs.getBoolean("askedBattery", false)) return
@@ -434,11 +471,13 @@ object Actions {
             Series.remember(url)
             if (Series.episodes.size > 1) {
                 playSeries(client, Series.current)
+                checkSourceApps(c, url, viaApp = false)
                 AppState.tab = 2
                 return
             }
         }
         History.record(url, name, mime, headers)
+        if (isPhoneLocal(url) || Series.isTorrentStream(url)) checkSourceApps(c, url, viaApp = isPhoneLocal(url))
         val params = mutableMapOf("url" to url, "title" to name)
         if (!mime.isNullOrBlank()) params["mime"] = mime
         if (headers.isNotEmpty()) params["headers"] = org.json.JSONObject(headers as Map<*, *>).toString()
@@ -508,6 +547,7 @@ object Actions {
         )
         play(client, mapOf("url" to "http://$ip:$STREAM_PORT/p/$pl/index.m3u8", "title" to name, "mime" to "application/vnd.apple.mpegurl"))
         AppState.tab = 2
+        if (appServed > 0) checkSourceApps(c, uri.toString(), viaApp = true)
         val src = History.entries.firstOrNull()?.source?.takeIf { it.isNotBlank() } ?: "приложение"
         AppState.message = if (appServed > 0 && direct == 0)
             "▶ «$name» — на ТВ. Видео раздаёт «$src» — не смахивайте его из недавних, а сворачивайте кнопкой «Домой»"
