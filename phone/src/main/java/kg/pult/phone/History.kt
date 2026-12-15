@@ -120,7 +120,10 @@ object History {
         if (url.isBlank()) return
         val src = pending?.takeIf { System.currentTimeMillis() - it.at < 3 * 60_000 }
         pending = null
-        val id = keyOf(url, list)
+        // Apps like HD AlfaBox give a new temporary file each time: one card per title of that app.
+        val appFile = url.startsWith("content:") && !title.isNullOrBlank()
+        val pkgNow = src?.pkg?.takeIf { it.isNotBlank() }
+        val id = if (appFile) keyOf("app:${pkgNow ?: Uri.parse(url).authority}:$title", emptyList()) else keyOf(url, list)
         val old = entries.firstOrNull { it.id == id }
         val listJson = if (list.size > 1) JSONArray().apply {
             list.forEach { (t, u) -> put(JSONObject().put("t", t).put("u", u)) }
@@ -147,7 +150,11 @@ object History {
             img = old?.img.orEmpty(),
         )
         synchronized(this) {
-            entries = (listOf(e) + entries.filter { it.id != id }).take(MAX)
+            entries = (listOf(e) + entries.filter {
+                it.id != id &&
+                    // a card of the same app file that got the file name instead of the title (older versions)
+                    !(appFile && it.url.startsWith("content:") && it.pkg == e.pkg && it.title.endsWith(".m3u8", true))
+            }).take(MAX)
             currentId = id
         }
         save(force = true)

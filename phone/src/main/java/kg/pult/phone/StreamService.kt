@@ -83,6 +83,18 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         return token
     }
 
+    private val started = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var lastProblemLog = 0L
+
+    /** Problems of loading through the phone go to the journal (at most one line in 5 s). */
+    private fun relayProblem(what: String, target: String, attempt: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastProblemLog < 5000) return
+        lastProblemLog = now
+        val name = target.substringBefore('?').substringAfterLast('/').take(60)
+        PultLog.add("видео через телефон: ошибка — $what, попытка $attempt, ${java.net.URL(target).host} …/$name")
+    }
+
     fun registerRelay(headers: Map<String, String>): String {
         val token = UUID.randomUUID().toString().replace("-", "")
         relays[token] = headers
@@ -99,15 +111,38 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         val headers = relays[token] ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
         val target = s.parameters["u"]?.firstOrNull()
             ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "")
-        val conn = java.net.URL(target).openConnection() as java.net.HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 15_000
         // Torrent streams can take a long time to find peers before the first byte.
         val local = java.net.URL(target).host.let { it == "127.0.0.1" || it == "localhost" }
-        conn.readTimeout = if (local) 300_000 else 30_000
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        s.headers["range"]?.let { conn.setRequestProperty("Range", it) }
-        val code = conn.responseCode
+        if (started.add(token)) PultLog.add("ТВ начал загружать видео через телефон: ${java.net.URL(target).host}")
+        // A short network hiccup or a busy server must not stop the film: try again a few times.
+        var conn: java.net.HttpURLConnection
+        var code: Int
+        var attempt = 0
+        while (true) {
+            attempt++
+            conn = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 15_000
+            conn.readTimeout = if (local) 300_000 else 30_000
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            s.headers["range"]?.let { conn.setRequestProperty("Range", it) }
+            code = try { conn.responseCode } catch (e: java.io.IOException) {
+                conn.disconnect()
+                relayProblem("сеть: ${e.javaClass.simpleName} ${e.message.orEmpty()}", target, attempt)
+                if (attempt >= 4) throw e
+                Thread.sleep(1000L * attempt)
+                continue
+            }
+            if ((code >= 500 || code == 429) && attempt < 4) {
+                conn.disconnect()
+                relayProblem("сервер ответил $code", target, attempt)
+                Thread.sleep(1000L * attempt)
+                continue
+            }
+            if (code >= 400) relayProblem("сервер ответил $code (видео не отдаётся — ссылка могла устареть)", target, attempt)
+            else if (attempt > 1) PultLog.add("видео через телефон: со ${attempt}-й попытки получилось")
+            break
+        }
         val type = conn.contentType ?: "application/octet-stream"
         val stream = if (code >= 400) conn.errorStream else conn.inputStream
         val status = Response.Status.lookup(code) ?: Response.Status.OK
@@ -169,6 +204,7 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         }
         if (s.uri.startsWith("/r/")) {
             return try { relay(s) } catch (e: Exception) {
+                PultLog.add("видео через телефон: ошибка — ${e.javaClass.simpleName} ${e.message.orEmpty()}")
                 newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, e.toString())
             }
         }
