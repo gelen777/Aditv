@@ -167,6 +167,41 @@ object Actions {
         return h == "127.0.0.1" || h == "localhost" || h == "0.0.0.0" || h == "::1" || h == "[::1]"
     }
 
+    /**
+     * Apps like HD AlfaBox serve the video from their own small server on the phone (127.0.0.1):
+     * it stops when Android closes the app. Such local links often carry the real address of the
+     * video inside (a parameter or base64) — that one works without the app.
+     */
+    fun unwrapLocal(url: String): String? {
+        if (!isPhoneLocal(url)) return null
+        val u = Uri.parse(url)
+        fun ok(v: String?): String? = v?.trim()?.takeIf { (it.startsWith("http://") || it.startsWith("https://")) && !isPhoneLocal(it) }
+        try {
+            for (name in u.queryParameterNames) {
+                val v = u.getQueryParameter(name) ?: continue
+                ok(v)?.let { return it }
+                ok(Uri.decode(v))?.let { return it }
+                ok(b64(v))?.let { return it }
+            }
+            for (seg in u.pathSegments) {
+                ok(Uri.decode(seg))?.let { return it }
+                ok(b64(seg.substringBeforeLast('.')))?.let { return it }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    private fun b64(s: String): String? = try {
+        if (s.length < 12) null
+        else String(android.util.Base64.decode(s, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING), Charsets.UTF_8)
+            .takeIf { it.startsWith("http") }
+    } catch (e: Exception) {
+        try {
+            String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), Charsets.UTF_8).takeIf { it.startsWith("http") }
+        } catch (e2: Exception) { null }
+    }
+
     /** The link points to this phone's own Wi-Fi address. */
     private fun isThisPhone(client: TvClient, url: String): Boolean {
         val h = Uri.parse(url).host?.trim('[', ']')?.lowercase() ?: return false
@@ -443,10 +478,16 @@ object Actions {
         val server = StreamService.ensureServer(c)
         val token = server.registerRelay(h)
         val ip = client.phoneIp()
-        fun via(u: String): String =
-            if (u.startsWith("http://") || u.startsWith("https://"))
-                "http://$ip:$STREAM_PORT/r/$token?u=" + java.net.URLEncoder.encode(u, "UTF-8")
-            else u
+        var direct = 0
+        var appServed = 0
+        fun via(u: String): String {
+            if (!(u.startsWith("http://") || u.startsWith("https://"))) return u
+            val real = unwrapLocal(u)
+            if (real != null) direct++ else if (isPhoneLocal(u)) appServed++
+            return if (real != null)
+                "http://$ip:$STREAM_PORT/r/$token?u=" + java.net.URLEncoder.encode(real, "UTF-8") + "&o=" + java.net.URLEncoder.encode(u, "UTF-8")
+            else "http://$ip:$STREAM_PORT/r/$token?u=" + java.net.URLEncoder.encode(u, "UTF-8")
+        }
         var links = 0
         val out = text.lines().joinToString("\n") { line ->
             val t = line.trim()
@@ -460,10 +501,17 @@ object Actions {
         val name = title?.takeIf { it.isNotBlank() } ?: "Видео"
         History.record(uri.toString(), name, "application/vnd.apple.mpegurl", headers)
         if (fresh != null) History.savePlaylist(uri.toString(), fresh)
-        PultLog.add("плейлист из приложения: ссылок $links, заголовки ${h.keys.joinToString()}, через телефон")
+        val sample = text.lines().map { it.trim() }.firstOrNull { it.startsWith("http") }.orEmpty()
+        PultLog.add(
+            "плейлист из приложения: ссылок $links, заголовки ${h.keys.joinToString()}, через телефон; " +
+                "напрямую с сайта: $direct, через само приложение: $appServed; пример: ${sample.take(160)}"
+        )
         play(client, mapOf("url" to "http://$ip:$STREAM_PORT/p/$pl/index.m3u8", "title" to name, "mime" to "application/vnd.apple.mpegurl"))
         AppState.tab = 2
-        AppState.message = "▶ «$name» — на ТВ"
+        val src = History.entries.firstOrNull()?.source?.takeIf { it.isNotBlank() } ?: "приложение"
+        AppState.message = if (appServed > 0 && direct == 0)
+            "▶ «$name» — на ТВ. Видео раздаёт «$src» — не смахивайте его из недавних, а сворачивайте кнопкой «Домой»"
+        else "▶ «$name» — на ТВ"
         return HLS_DONE
     }
 

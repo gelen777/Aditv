@@ -109,10 +109,13 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
     private fun relay(s: IHTTPSession): Response {
         val token = s.uri.removePrefix("/r/").substringBefore('/')
         val headers = relays[token] ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
-        val target = s.parameters["u"]?.firstOrNull()
+        var target = s.parameters["u"]?.firstOrNull()
             ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "")
+        // The app's own local address of the same video (used if the site refuses the direct link).
+        val original = s.parameters["o"]?.firstOrNull()
+        fun isLocal() = java.net.URL(target).host.let { it == "127.0.0.1" || it == "localhost" }
         // Torrent streams can take a long time to find peers before the first byte.
-        val local = java.net.URL(target).host.let { it == "127.0.0.1" || it == "localhost" }
+        var local = isLocal()
         if (started.add(token)) PultLog.add("ТВ начал загружать видео через телефон: ${java.net.URL(target).host}")
         // A short network hiccup or a busy server must not stop the film: try again a few times.
         var conn: java.net.HttpURLConnection
@@ -129,6 +132,11 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
             code = try { conn.responseCode } catch (e: java.io.IOException) {
                 conn.disconnect()
                 relayProblem("сеть: ${e.javaClass.simpleName} ${e.message.orEmpty()}", target, attempt)
+                if (original != null && target != original && attempt >= 2) {
+                    PultLog.add("прямая ссылка не открылась — беру видео через приложение")
+                    target = original; local = isLocal(); attempt = 0
+                    continue
+                }
                 if (attempt >= 4) throw e
                 Thread.sleep(1000L * attempt)
                 continue
@@ -137,6 +145,12 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
                 conn.disconnect()
                 relayProblem("сервер ответил $code", target, attempt)
                 Thread.sleep(1000L * attempt)
+                continue
+            }
+            if (code >= 400 && original != null && target != original) {
+                conn.disconnect()
+                relayProblem("сайт ответил $code на прямую ссылку — беру через приложение", target, attempt)
+                target = original; local = isLocal(); attempt = 0
                 continue
             }
             if (code >= 400) relayProblem("сервер ответил $code (видео не отдаётся — ссылка могла устареть)", target, attempt)
@@ -153,7 +167,10 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
             val host = s.headers["host"] ?: "127.0.0.1:$STREAM_PORT"
             fun via(u: String): String {
                 val abs = try { java.net.URL(java.net.URL(base), u).toString() } catch (e: Exception) { u }
-                return "http://$host/r/$token?u=" + java.net.URLEncoder.encode(abs, "UTF-8")
+                val direct = Actions.unwrapLocal(abs)
+                return if (direct != null)
+                    "http://$host/r/$token?u=" + java.net.URLEncoder.encode(direct, "UTF-8") + "&o=" + java.net.URLEncoder.encode(abs, "UTF-8")
+                else "http://$host/r/$token?u=" + java.net.URLEncoder.encode(abs, "UTF-8")
             }
             val text = stream.bufferedReader().use { it.readText() }
             conn.disconnect()
