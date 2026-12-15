@@ -129,6 +129,30 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         PultLog.add("видео через телефон: ошибка — $what, попытка $attempt, ${java.net.URL(target).host} …/$name")
     }
 
+    /** Downloads a small text (a playlist) with a few attempts; null if it never worked. */
+    private fun fetchText(target: String, headers: Map<String, String>): String? {
+        for (attempt in 2..4) {
+            try {
+                val c = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+                c.instanceFollowRedirects = true
+                c.connectTimeout = 15_000
+                c.readTimeout = 30_000
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                try {
+                    if (c.responseCode < 400) {
+                        val t = c.inputStream.bufferedReader().use { it.readText() }
+                        PultLog.add("видео через телефон: список частей получен со ${attempt}-й попытки")
+                        return t
+                    }
+                } finally { c.disconnect() }
+            } catch (e: java.io.IOException) {
+                relayProblem("список частей: ${e.javaClass.simpleName}", target, attempt)
+            }
+            try { Thread.sleep(1000L * attempt) } catch (_: InterruptedException) {}
+        }
+        return null
+    }
+
     fun registerRelay(headers: Map<String, String>): String {
         val token = UUID.randomUUID().toString().replace("-", "")
         relays[token] = headers
@@ -207,7 +231,12 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
                     "http://$host/r/$token?u=" + java.net.URLEncoder.encode(direct, "UTF-8") + "&o=" + java.net.URLEncoder.encode(abs, "UTF-8")
                 else "http://$host/r/$token?u=" + java.net.URLEncoder.encode(abs, "UTF-8")
             }
-            val text = stream.bufferedReader().use { it.readText() }
+            // A playlist cut off by a slow site: fetch it again instead of failing the whole video.
+            val text = try { stream.bufferedReader().use { it.readText() } } catch (e: java.io.IOException) {
+                conn.disconnect()
+                relayProblem("список частей видео не дочитан (${e.javaClass.simpleName}) — загружаю заново", target, 1)
+                fetchText(target, headers) ?: throw e
+            }
             conn.disconnect()
             val out = text.lines().joinToString("\n") { line ->
                 val t = line.trim()
@@ -222,7 +251,8 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         val len = conn.contentLengthLong
         // Torrent servers pause while they fetch pieces and sometimes drop the connection:
         // read ahead and reconnect, so the TV player never sees a break.
-        val steady = stream != null && code < 400 && (local || Series.isTorrentStream(target))
+        // Parts of videos from sites too: a stalled download is picked up again from the same byte.
+        val steady = stream != null && code < 400 && (local || Series.isTorrentStream(target) || conn.contentLengthLong > 0)
         val body: InputStream? = if (steady) {
             val start = if (code == 206) {
                 conn.getHeaderField("Content-Range")?.substringAfter("bytes ")?.substringBefore('-')?.trim()?.toLongOrNull() ?: 0L
