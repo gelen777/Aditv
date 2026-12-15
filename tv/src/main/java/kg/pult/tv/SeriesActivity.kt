@@ -157,7 +157,8 @@ class SeriesActivity : ComponentActivity() {
         val launch = if (player == "just") {
             i
         } else {
-            Intent.createChooser(i, "Чем открыть видео")
+            ExternalPlayer.chooserIntent(this, Intent(i).setPackage(null), u, mime, t, headers, pos)
+                ?: Intent.createChooser(i, "Чем открыть видео")
         }
         try {
             @Suppress("DEPRECATION")

@@ -193,6 +193,48 @@ object ExternalPlayer {
         }.distinct()
     }
 
+    /**
+     * «Чем открыть видео» with every player of the TV: Android 7 matches types case-sensitively, so
+     * a player is looked up with each spelling of the type; Just Player and PultTV's own player always
+     * come first. [base] carries the extras (title, headers, position) for the players.
+     */
+    fun chooserIntent(c: Context, base: Intent, url: String, mime: String?, title: String?, headersJson: String?, pos: Long): Intent? {
+        val pm = c.packageManager
+        val uri = Uri.parse(url)
+        val firsts = ArrayList<Intent>()
+        val seen = HashSet<String>()
+        fun withExtras(t: Intent): Intent = Intent(base).setPackage(t.`package`).also { n ->
+            n.setDataAndType(t.data, t.type)
+            if (t.component != null) n.component = t.component
+        }
+        // Just Player first (if installed and it takes such a link).
+        if (isInstalled(c, JUST_PLAYER)) resolvable(c, JUST_PLAYER, url, mime)?.let { firsts.add(withExtras(it)); seen.add(JUST_PLAYER) }
+        // Then every other player, found with any spelling of the type.
+        val others = ArrayList<Intent>()
+        for (t in typesFor(url, mime)) {
+            val q = Intent(Intent.ACTION_VIEW)
+            if (t != null) q.setDataAndType(uri, t) else q.data = uri
+            @Suppress("DEPRECATION")
+            for (r in pm.queryIntentActivities(q, android.content.pm.PackageManager.GET_RESOLVED_FILTER)) {
+                val p = r.activityInfo.packageName
+                if (p == c.packageName || !seen.add(p)) continue
+                // only real players: skip browsers for links without a type
+                if (t == null && r.filter?.hasDataType("video/*") != true) continue
+                others.add(withExtras(Intent(q).setPackage(p)))
+            }
+        }
+        // PultTV's own player.
+        val own = Intent(c, PlayerActivity::class.java)
+            .putExtra("url", url).putExtra("title", title.orEmpty()).putExtra("headers", headersJson.orEmpty())
+            .putExtra("mime", mime.orEmpty()).putExtra("pos", pos)
+        val ownLabeled = android.content.pm.LabeledIntent(own, c.packageName, "Встроенный плеер PultTV", c.applicationInfo.icon)
+        val all = firsts + others
+        TvLog.add("выбор плеера: " + (all.map { it.`package` } + "PultTV").joinToString())
+        val main = all.firstOrNull() ?: return Intent.createChooser(own, "Чем открыть видео")
+        return Intent.createChooser(main, "Чем открыть видео")
+            .putExtra(Intent.EXTRA_INITIAL_INTENTS, (all.drop(1) + ownLabeled).toTypedArray<android.os.Parcelable>())
+    }
+
     /** A VIEW intent for [pkg] with the first type it really accepts, or null if it accepts none. */
     fun resolvable(c: Context, pkg: String, url: String, mime: String?): Intent? {
         val uri = Uri.parse(url)
@@ -231,16 +273,8 @@ object ExternalPlayer {
         } catch (_: Exception) {
         }
         fun chooser(): Boolean = try {
-            val plain = Intent(i).setPackage(null)
-            @Suppress("DEPRECATION")
-            val any = c.packageManager.queryIntentActivities(plain, 0).any { it.activityInfo.packageName != c.packageName }
-            if (!any) {
-                lastError = "на ТВ нет приложений, умеющих проигрывать видео"
-                false
-            } else {
-                Ui.start(c, Intent.createChooser(plain, "Чем открыть видео"))
-                true
-            }
+            val ch = chooserIntent(c, Intent(i).setPackage(null), url, mime, title, headersJson, pos)
+            if (ch == null) false else { Ui.start(c, ch); true }
         } catch (e: Exception) {
             lastError = e.message ?: e.toString()
             false
