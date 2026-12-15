@@ -84,6 +84,40 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
     }
 
     private val started = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Per video: when the TV last asked for a piece and how many it got — to see where playback stopped. */
+    private class Watch(var last: Long, var pieces: Int, var startedAt: Long, var reported: Boolean)
+    private val watches = java.util.concurrent.ConcurrentHashMap<String, Watch>()
+    @Volatile private var watchdog: Thread? = null
+
+    private fun noteRequest(token: String) {
+        val now = System.currentTimeMillis()
+        val w = watches.getOrPut(token) { Watch(now, 0, now, false) }
+        if (w.reported) {
+            PultLog.add("ТВ снова загружает видео (пауза ${(now - w.last) / 1000} с)")
+            w.reported = false
+        }
+        w.last = now
+        w.pieces++
+        if (watchdog == null) synchronized(this) {
+            if (watchdog == null) watchdog = Thread({
+                while (true) {
+                    try { Thread.sleep(15_000) } catch (e: InterruptedException) { break }
+                    val t = System.currentTimeMillis()
+                    watches.values.forEach { x ->
+                        if (!x.reported && t - x.last > 60_000) {
+                            x.reported = true
+                            PultLog.add(
+                                "ТВ перестал загружать видео: последний запрос ${(t - x.last) / 1000} с назад, " +
+                                    "получено частей ${x.pieces} за ${(x.last - x.startedAt) / 60_000} мин " +
+                                    "(если фильм не закончился — его остановил плеер на ТВ или ТВ потерял Wi-Fi)"
+                            )
+                        }
+                    }
+                }
+            }, "relay-watch").apply { isDaemon = true; start() }
+        }
+    }
     @Volatile private var lastProblemLog = 0L
 
     /** Problems of loading through the phone go to the journal (at most one line in 5 s). */
@@ -116,6 +150,7 @@ class StreamServer(private val ctx: Context) : NanoHTTPD(STREAM_PORT) {
         fun isLocal() = java.net.URL(target).host.let { it == "127.0.0.1" || it == "localhost" }
         // Torrent streams can take a long time to find peers before the first byte.
         var local = isLocal()
+        noteRequest(token)
         if (started.add(token)) PultLog.add("ТВ начал загружать видео через телефон: ${java.net.URL(target).host}")
         // A short network hiccup or a busy server must not stop the film: try again a few times.
         var conn: java.net.HttpURLConnection
